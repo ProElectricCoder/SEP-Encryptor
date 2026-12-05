@@ -1,0 +1,9 @@
+{
+  "name": "sep-encryptor",
+  "version": "1.0.0",
+  "description": "Native Windows CLI + GUI for SEP Encryptor, byte-compatible with the web app's sep-crypto.js",
+  "dependencies": [
+    "openssl",
+    "zlib"
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "passwordAscii": "Correct-Horse-Battery-Staple-42",
+  "passwordUnicode": "pässwörd-Ünïcödé-🔐-test",
+  "password2": "second-layer-password-99",
+  "keyB64": "43yRhSp7L3PJPeB7ePkcDw7U81mOm0YCbkJaFdj4DZ6Wc5RX2jsXnGIZXJeg+ye9Y9Qv2bZu2aJyeBBE6hEcMzfVOEdWgV5jYYimHh/VGnkkQEiOar/nCDEaCgCsBtDqy7zI73pfHl/pAIse4dZk02CuLvl2LlaE5bSDvCA720v17rGtCyn3wDzUibdAaEVS/Jf70Jwwj+xaHUTOr9uzYg/x5wdees8KB6lg5E1TYdMsEgwWp2qHyqAyi6LgNrT67t2Vfbwep65UxuAyTKhPOtoqnH4w+VjMc3li5t+ltQFRyW8kwTHs+94uB+y84b2R4NdBoExXwpOmigodIdh4tEIRFFjyzEUDig5nIM1CN92YDbfJxK9wkkmofqiphNnLgoJ7sNRCfcqXtd3DGOZ5o/65KTGt6AIW6vfiLT6MptFImcr0Mkd3aH6IcdEPc6ccyvlM3KAR/gna7HgL+Z8yuN7ob8WUytPWWHJQm42kKoMjNTsU5d8PyQo7Pi9IpzRtETLKVYnkgbXhuKcYHP5OsJxDNDvcoT8+NUwM1Z9Augz0GPMV+X8huLuUl0vQO9A7L2Wq8yvSMDdYq1lG0njWwg9hCtFDHUtLtfMlDMmpWNHVwBdl3d3NUdFW/+JhqT09qcgDCJKoMv5/wA+RTZ9KCIbJNmWz2EzbfxcKBkjyrc3oiBeZFb1713OWOCauKszQcXIWAJSYMfFtnAmO7RzRBG8MifiJINYysMI8yHJkITq17f2UiysWADDFHRgTGs/bIKkcoBrBwwrSThS1yMDn4z9AxYD73HeDxdQhvzU7GxdvG7MezcP2VZXGceflFT2vcxqC/BBPUZEtUiDgi7QYuRm2PabcuNFzcio0zqbg9CE8z9U/cfctAjWSB9l2cTISU6UW5BloqTsL8A/+FszO3JW9heSq8p2n3vKMFiQiNDhluKcWIQ94eFRCQI6BUvwOKyKJCL1xtCvA5N49OoNO65xdJFbfFBnFhY1Xt54fH5a/cNMo+5OPnigfApL3zAQ0/f365lFc/A08ko2dbFfULcuIiM20gH+LhBAkfN1C/1YDwuyE5Lj5cWmFsXWBJqYRK1Bdxkixc8irRswZp+m/AD4G8XBYtMFA2lR+PL3l4RpYNMkfCjTKE9juqUjIB/KjAhihYYJy6WlEnij97sWchO5HoHP42KqFJemLq909JILYn/egd62X33TULq0LIYRBbreE1z1aV0+gFbZb/OBNWcCHHDV4Wd+gliQiURfV03wTnhbt9ToihuNuHCciB+Av2WgT6HSRl1F0n4KGn+01GUh9sURG9hNCij+i5HBtAkYbUgYJNhvjx+R5lfXohehebC1mo3ES/1op/Ga2oASafw==",
+  "vectors": [
+    {
+      "name": "sep_key",
+      "ext": ".txt",
+      "note": "SEP only, key file (as base64 password)",
+      "cipherFile": "sep_key.enc.bin",
+      "plainFile": "sep_key.plain.bin",
+      "cipherLen": 137,
+      "plainLen": 94
+    },
+    {
+      "name": "sep_pwd",
+      "ext": ".bin",
+      "note": "SEP only, unicode password",
+      "cipherFile": "sep_pwd.enc.bin",
+      "plainFile": "sep_pwd.plain.bin",
+      "cipherLen": 123,
+      "plainLen": 74
+    },
+    {
+      "name": "aes_pwd",
+      "ext": "",
+      "note": "AES only, ascii password, no ext embedded",
+      "cipherFile": "aes_pwd.enc.bin",
+      "plainFile": "aes_pwd.plain.bin",
+      "cipherLen": 155,
+      "plainLen": 94
+    },
+    {
+      "name": "both",
+      "ext": ".dat",
+      "note": "Double layer key+password combined string",
+      "cipherFile": "both.enc.bin",
+      "plainFile": "both.plain.bin",
+      "cipherLen": 190,
+      "plainLen": 74
+    },
+    {
+      "name": "both_pwd_same",
+      "ext": ".md",
+      "note": "Double layer single password both layers",
+      "cipherFile": "both_pwd_same.enc.bin",
+      "plainFile": "both_pwd_same.plain.bin",
+      "cipherLen": 203,
+      "plainLen": 94
+    },
+    {
+      "name": "both_pwd_diff",
+      "ext": ".log",
+      "note": "Double layer two different passwords",
+      "cipherFile": "both_pwd_diff.enc.bin",
+      "plainFile": "both_pwd_diff.plain.bin",
+      "cipherLen": 190,
+      "plainLen": 74
+    }
+  ]
+}

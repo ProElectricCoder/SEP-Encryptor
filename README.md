@@ -1,1 +1,188 @@
-# SEP-Encryptor
+<p align="center">
+  <img src="resources/app_source.svg" width="120" alt="SEP Encryptor logo">
+</p>
+
+<h1 align="center">SEP Encryptor</h1>
+
+<p align="center">
+  Native Windows CLI + GUI for <a href="https://proelectriccoder.github.io/Projects/SEP/">SEP Encryptor</a>.<br>
+  Byte-compatible with the web app: encrypt here, decrypt there, and vice versa.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml"><img src="https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
+</p>
+
+```
+sep encrypt file.txt
+sep encryptdir MyFolder
+```
+
+It implements the same scheme as the web app's `sep-crypto.js` (SEP1 container, XOR stream cipher, optional AES-256-GCM second layer). C++17, Win32, no installer, no admin rights.
+
+## Download
+
+Every push is compiled by GitHub Actions on a Windows runner.
+
+- **Latest build**: open the newest run under the [Actions tab](https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml) and download the `SEP-Encryptor-windows-x64` artifact. It is a single, statically linked `sep.exe`.
+- **Releases**: pushing a tag like `v1.0.0` publishes `sep.exe` to the [Releases page](https://github.com/ProElectricCoder/SEP-Encryptor/releases) automatically.
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Put `sep.exe` anywhere and run it. The first launch of the GUI sets up PATH, the right-click menu and file types for your account (see [Automatic setup](#automatic-setup-path-right-click-menu-file-types)).
+
+## What the CI does
+
+[`.github/workflows/build.yml`](.github/workflows/build.yml) runs on `windows-latest`:
+
+1. Sets up the MSVC x64 environment.
+2. Configures with the `ci-release` CMake preset: Ninja + MSVC, vcpkg manifest mode, `x64-windows-static` triplet (OpenSSL and zlib linked in, static CRT).
+3. Builds `sep.exe`.
+4. Runs `sep selftest`, which decrypts ciphertexts produced by the real `sep-crypto.js` and round-trips fresh data. A failure here fails the build.
+5. Runs an encrypt/decrypt smoke test through the CLI.
+6. Uploads `sep.exe` as an artifact, and attaches it to a Release on `v*` tags.
+
+## Building locally
+
+Requires Windows, a C++17 compiler (Visual Studio 2022 recommended) and CMake 3.20+. OpenSSL and zlib come from vcpkg, declared in `vcpkg.json`.
+
+One-time vcpkg setup:
+
+```powershell
+git clone https://github.com/microsoft/vcpkg C:\vcpkg
+C:\vcpkg\bootstrap-vcpkg.bat
+setx VCPKG_ROOT C:\vcpkg
+```
+
+Open a new terminal afterwards so the variable is picked up, then from a Developer PowerShell:
+
+```powershell
+cmake --preset ci-release          # single static sep.exe (same as CI)
+cmake --build --preset ci-release
+build\ci-release\sep.exe selftest
+```
+
+Presets: `x64-release` and `x64-debug` use the dynamic `x64-windows` triplet (the exe needs the DLLs sitting next to it), `ci-release` is fully static.
+
+**Self-check on your own build:** `sep selftest`.
+
+## CLI
+
+```
+sep encrypt <file...>          Encrypt one or more files (a folder here auto-recurses)
+sep decrypt <file...>          Decrypt one or more .enc files
+sep encryptdir <folder...>     Encrypt a folder tree, preserving structure
+sep decryptdir <folder...>     Decrypt a folder tree, preserving structure
+sep genkey [file.sep]          Generate a new 1024-byte key file (default key.sep)
+sep selftest                    Verify this build against embedded known-answer vectors
+sep install-shell                Add sep to PATH, the right-click menu, and .sep/.enc file types
+sep uninstall-shell              Undo all of the above
+sep                                 (no args) launch the GUI
+```
+
+Options: `-p/--password`, `-p2/--password2` (double-layer, different-per-layer
+mode), `-k/--key <file.sep>`, `-s/--strategy <both|both_pwd|sep_key|sep_pwd|aes_pwd>`
+(default `both_pwd`, matching the web app's default), `-o/--out <dir>`,
+`--replace` (write into the source folder instead of alongside/sibling),
+`-y/--yes` (skip the batch confirmation prompt).
+
+If a password is needed and wasn't passed with `-p`, you're prompted for it
+interactively with input hidden (confirmed twice on encrypt, once on
+decrypt) - the same way `ssh-keygen` or `openssl` do it, so passwords never
+end up in your shell history.
+
+```
+sep encrypt report.docx
+sep encrypt a.txt b.txt --strategy sep_key --key key.sep
+sep encryptdir MyProject -o D:\Backups\MyProject.enc
+sep decrypt report.enc -p "correct horse battery staple"
+```
+
+## GUI
+
+Running `sep.exe` with no arguments opens a window: add files or a whole
+folder (drag-and-drop works too), pick a strategy, enter credentials, pick
+an output folder (leave it blank to write next to the source), Encrypt or
+Decrypt. Double-click a name in the list to rename it before encrypting -
+that's the name (and, for every strategy except AES-only, the extension)
+that gets baked into the output file.
+
+### Automatic setup (PATH, right-click menu, file types)
+
+The first time the GUI starts, `sep.exe` sets itself up for your Windows
+account only. Everything is written under `HKEY_CURRENT_USER`, so there is
+no admin prompt and no installer:
+
+- **PATH**: the folder containing `sep.exe` is added to your user PATH, so
+  `sep encrypt file.txt` works from any new terminal. Terminals that were
+  already open need to be reopened.
+- **Right-click menu**: "Encrypt with SEP" for files and folders, and
+  "Decrypt with SEP" for `.enc` files and folders. Selecting several items
+  opens one window listing all of them, not one window per item (a named
+  mutex plus `WM_COPYDATA` collapses however many times Explorer launches
+  the command, since that varies by Windows build).
+- **File types**: `.sep` shows as "SEP Encryptor Key File" and `.enc` as
+  "SEP Encrypted File", both with the app icon. Double-clicking a `.sep`
+  loads it as the key; double-clicking an `.enc` opens it ready to decrypt.
+  If another app already owns `.sep` or `.enc` on your PC, that extension is
+  left alone rather than overridden (the right-click Decrypt entry still
+  works either way).
+
+The bottom-right button in the GUI ("Remove SEP integration" / "Add SEP
+integration") toggles all of this, and `sep install-shell` /
+`sep uninstall-shell` do the same from a terminal. Moving `sep.exe` to a
+different folder? Run `sep install-shell` once from the new location so the
+PATH entry and menu commands point at it.
+
+Windows 11 note: the trimmed default right-click menu may put third-party
+entries under "Show more options". That is a Windows behavior this app can't
+change.
+
+## Compatibility & how it was verified
+
+`src/sep_crypto.cpp` mirrors every exported function in `sep-crypto.js`
+1:1 - `packSEP1`/`unpackSEP1`, `createKeyFromPassword`'s stretch-and-repeat
+(including that a key-file password never actually consumes the salt bytes,
+since the base64'd 1024-byte key is already longer than the 1024-byte
+derived key - that's how the web app behaves too, so it's preserved here
+rather than "fixed"), `encryptSEP`/`decryptSEP`, `encryptAES`/`decryptAES`
+(WebCrypto's convention of appending the 16-byte GCM tag to the ciphertext
+is replicated with OpenSSL's separate-tag API), and `encryptFile`/
+`decryptFile`'s double-gzip nesting for the two-layer strategies.
+
+This was validated, not just written to look right: a small Node script
+runs the actual `sep-crypto.js` to produce real ciphertexts (unicode
+passwords included), which the C++ decrypts and compares byte-for-byte;
+separately, the C++ encrypts fresh data which that same Node script then
+decrypts. All five strategies pass in both directions. The vectors from
+that process are embedded in `src/selftest_vectors.h` so `sep selftest`
+re-checks the same thing on your own build.
+
+## Project layout
+
+```
+CMakeLists.txt / CMakePresets.json / vcpkg.json   build configuration
+.github/workflows/build.yml   CI: build, selftest, artifact, release
+reference/ + vectors/        the real sep-crypto.js and the scripts that generated the known-answer vectors
+resources/                       icon (app.ico built from app_source.svg, the web app's favicon), manifest (ComCtl32 v6, Per-Monitor-V2 DPI, asInvoker), version info
+src/
+  sep_crypto.h/.cpp                the port of sep-crypto.js - SEP1, XOR, gzip, PBKDF2, AES-256-GCM
+  strategy.h/.cpp                    the 5 strategy-dropdown options, shared by CLI and GUI
+  fileops.h/.cpp                     UTF-8-safe file I/O + recursive directory listing
+  selftest.h/.cpp + selftest_vectors.h   embedded known-answer tests (see above)
+  cli.h/.cpp                          argument parsing + commands
+  gui.h/.cpp                           the Win32 window (hardcoded cubicGradient background, owner-drawn dark UI)
+  platform.h + platform_win.cpp    masked password console input, exe-self-path
+  shell_integration.h/.cpp        PATH, right-click menu, .sep/.enc file types (HKCU, no admin)
+  main.cpp                              wWinMain: routes to CLI (console-attached) or GUI
+```
+
+## Known limitations
+
+- Whole files are read into memory (matches the web app, which uses
+  `file.arrayBuffer()`) - fine for typical documents/media, not ideal for
+  huge files.
+- The GUI is a fixed-size window; it doesn't reflow on resize.
