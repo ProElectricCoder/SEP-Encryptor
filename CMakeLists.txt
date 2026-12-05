@@ -1,12 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(SEPEncryptor LANGUAGES CXX)
 
-if(NOT WIN32)
-    message(FATAL_ERROR
-        "SEP Encryptor (native) targets Windows only - it's a Win32 GUI/CLI app "
-        "(Explorer shell integration, native file dialogs, the Windows registry). "
-        "For other platforms, use the SEP Encryptor web app instead.")
-endif()
 
 # vcpkg's *-static triplets use the static CRT; match it so the exe is self-contained.
 if(MSVC AND VCPKG_TARGET_TRIPLET MATCHES "static")
@@ -17,7 +11,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS OFF)
 
-enable_language(RC)
+if(WIN32)
+    enable_language(RC)
+endif()
 
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -29,32 +25,45 @@ set(CORE_SOURCES
     src/selftest.cpp     # runtime check against embedded known-answer vectors
 )
 
-set(APP_SOURCES
-    src/main.cpp              # wWinMain: routes to CLI (console-attached) or GUI
-    src/gui.cpp                # Win32 GUI
-    src/cli.cpp                 # CLI commands (encrypt/decrypt/encryptdir/decryptdir/genkey/selftest/...)
-    src/platform_win.cpp    # masked password console input, exe-self-path
-    src/shell_integration.cpp # Explorer right-click menu (HKCU, no admin)
-)
-
-add_executable(sep WIN32
-    ${CORE_SOURCES}
-    ${APP_SOURCES}
-    resources/app.rc
-)
+if(WIN32)
+    set(APP_SOURCES
+        src/main.cpp              # wWinMain: routes to CLI (console-attached) or GUI
+        src/gui.cpp               # Win32 GUI
+        src/cli.cpp               # CLI commands
+        src/platform_win.cpp      # masked password console input, exe-self-path
+        src/shell_integration.cpp # Explorer right-click menu, PATH, file types (HKCU, no admin)
+    )
+    add_executable(sep WIN32 ${CORE_SOURCES} ${APP_SOURCES} resources/app.rc)
+else()
+    # Linux / macOS: command-line build only (the GUI and shell integration are Win32).
+    set(APP_SOURCES
+        src/main_posix.cpp
+        src/cli.cpp
+        src/platform_posix.cpp
+        src/shell_integration_posix.cpp
+    )
+    add_executable(sep ${CORE_SOURCES} ${APP_SOURCES})
+endif()
 
 target_include_directories(sep PRIVATE src)
-target_compile_definitions(sep PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000 UNICODE _UNICODE)
-
-target_link_libraries(sep PRIVATE
-    OpenSSL::Crypto
-    ZLIB::ZLIB
-    ws2_32 crypt32 comctl32 ole32 oleaut32 uuid shell32 gdi32 comdlg32 user32 advapi32 msimg32 uxtheme
-)
+if(WIN32)
+    target_compile_definitions(sep PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000 UNICODE _UNICODE)
+    target_link_libraries(sep PRIVATE
+        OpenSSL::Crypto ZLIB::ZLIB
+        ws2_32 crypt32 comctl32 ole32 oleaut32 uuid shell32 gdi32 comdlg32 user32 advapi32 msimg32 uxtheme
+    )
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(sep PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_options(sep PRIVATE -Wall -Wextra)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(sep PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+endif()
 
 if(MSVC)
     target_compile_options(sep PRIVATE /utf-8 /W4)
-else()
+elseif(WIN32)
     # -municode selects the wWinMain/wmain wide-character CRT entry point.
     # The three -static* flags fold the mingw runtime into sep.exe so nothing
     # besides standard Windows DLLs is needed to run it.
@@ -68,5 +77,5 @@ add_custom_target(run_selftest
     COMMAND sep selftest
     DEPENDS sep
     WORKING_DIRECTORY $<TARGET_FILE_DIR:sep>
-    COMMENT "Running sep selftest (only meaningful when run ON Windows)"
+    COMMENT "Running sep selftest "
 )

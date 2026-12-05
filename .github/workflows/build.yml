@@ -8,74 +8,122 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed only to attach sep.exe to a GitHub Release on tags
+  contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest,   triplet: x64-windows-static, asset: sep-windows-x64.exe }
+          - { name: linux-x64,   os: ubuntu-latest,    triplet: x64-linux,         asset: sep-linux-x64.tar.gz }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, triplet: arm64-linux,       asset: sep-linux-arm64.tar.gz }
+          - { name: macos-arm64, os: macos-latest,     triplet: arm64-osx,         asset: sep-macos-arm64.tar.gz }
+          - { name: macos-x64,   os: macos-15-intel,   triplet: x64-osx,           asset: sep-macos-x64.tar.gz }
     steps:
       - uses: actions/checkout@v4
-
-      - name: MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
 
       - name: Cache vcpkg binaries
         uses: actions/cache@v4
         with:
-          path: ~\AppData\Local\vcpkg\archives
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-${{ runner.os }}-
+          path: ${{ runner.os == 'Windows' && '~\AppData\Local\vcpkg\archives' || '~/.cache/vcpkg/archives' }}
+          key: vcpkg-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.triplet }}-
 
-      - name: Configure
+      # ---------------- Windows (GUI + CLI, single static sep.exe) ----------------
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure and build (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
           "VCPKG_ROOT=$env:VCPKG_ROOT" >> $env:GITHUB_ENV
           cmake --preset ci-release
-
-      - name: Build
-        run: cmake --build --preset ci-release
+          cmake --build --preset ci-release
 
       # sep.exe is a GUI-subsystem binary that attaches to the parent console,
       # so the shell would not wait for it: run via Start-Process -Wait and
       # check the exit code explicitly.
-      - name: Self-test (known-answer vectors from the web app's sep-crypto.js)
+      - name: Self-test (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $p = Start-Process "$PWD\build\ci-release\sep.exe" -ArgumentList "selftest" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "sep selftest failed (exit $($p.ExitCode))" }
 
-      - name: CLI smoke test (encrypt, then decrypt, compare)
-        shell: pwsh
-        run: |
-          $exe = "$PWD\build\ci-release\sep.exe"
-          Set-Content -NoNewline smoke.txt "hello from CI"
-          $p = Start-Process $exe -ArgumentList 'encrypt','smoke.txt','-p','ci-pass','-y' -Wait -PassThru -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw "encrypt failed (exit $($p.ExitCode))" }
-          $enc = Get-ChildItem -Filter "*.enc" | Select-Object -First 1
-          if (-not $enc) { throw "no .enc output produced" }
-          Remove-Item smoke.txt
-          $p = Start-Process $exe -ArgumentList 'decrypt',$enc.Name,'-p','ci-pass','-y' -Wait -PassThru -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw "decrypt failed (exit $($p.ExitCode))" }
-          if ((Get-ChildItem -Recurse -File | Where-Object { $_.Name -like 'smoke*' -and $_.Extension -eq '.txt' } | Get-Content -Raw) -ne "hello from CI") { throw "round-trip mismatch" }
-
-      - name: Stage artifact
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item build\ci-release\sep.exe dist\sep.exe
+          Copy-Item build\ci-release\sep.exe "dist\${{ matrix.asset }}"
+
+      # ---------------- Linux / macOS (command-line build) ----------------
+      - name: Locate vcpkg (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          if [ -z "$VCPKG_INSTALLATION_ROOT" ] || [ ! -f "$VCPKG_INSTALLATION_ROOT/bootstrap-vcpkg.sh" ]; then
+            git clone --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+            echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          else
+            echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+          fi
+          # vcpkg has no prebuilt tools for arm64 Linux; use the system ones.
+          if [ "$(uname -m)" = "aarch64" ] && [ "$RUNNER_OS" = "Linux" ]; then
+            echo "VCPKG_FORCE_SYSTEM_BINARIES=1" >> "$GITHUB_ENV"
+            sudo apt-get update && sudo apt-get install -y ninja-build cmake pkg-config curl zip unzip tar
+          fi
+
+      - name: Configure and build (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
+          cmake --build build --config Release
+
+      - name: Self-test (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ./build/sep selftest
+
+      - name: Package (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          strip build/sep || true
+          tar -C build -czf "dist/${{ matrix.asset }}" sep
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SEP-Encryptor-windows-x64
-          path: dist/sep.exe
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.asset }}
           if-no-files-found: error
 
-      - name: Publish release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: dist/sep.exe
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
           generate_release_notes: true

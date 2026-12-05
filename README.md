@@ -22,32 +22,49 @@ It implements the same scheme as the web app's `sep-crypto.js` (SEP1 container, 
 
 ## Download
 
-Every push is compiled by GitHub Actions on a Windows runner.
-
-- **Latest build**: open the newest run under the [Actions tab](https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml) and download the `SEP-Encryptor-windows-x64` artifact. It is a single, statically linked `sep.exe`.
-- **Releases**: pushing a tag like `v1.0.0` publishes `sep.exe` to the [Releases page](https://github.com/ProElectricCoder/SEP-Encryptor/releases) automatically.
+Every push is compiled by GitHub Actions on all supported platforms. Publishing a release is one command:
 
 ```
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-Put `sep.exe` anywhere and run it. The first launch of the GUI sets up PATH, the right-click menu and file types for your account (see [Automatic setup](#automatic-setup-path-right-click-menu-file-types)).
+The workflow then builds every target below, runs `sep selftest` on each, and attaches the results (plus `SHA256SUMS.txt`) to a new release on the [Releases page](https://github.com/ProElectricCoder/SEP-Encryptor/releases). Untagged builds are available as artifacts on the [Actions tab](https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml).
+
+| Platform | File | Includes |
+|---|---|---|
+| Windows x64 | `sep-windows-x64.exe` | GUI, CLI, right-click menu, PATH and file-type setup |
+| Linux x64 | `sep-linux-x64.tar.gz` | CLI |
+| Linux arm64 | `sep-linux-arm64.tar.gz` | CLI |
+| macOS Apple Silicon | `sep-macos-arm64.tar.gz` | CLI |
+| macOS Intel | `sep-macos-x64.tar.gz` | CLI |
+
+The GUI and Explorer integration use the Win32 API, so they are Windows-only. On Linux and macOS you get the same encryption engine through the command line (`sep encrypt`, `sep decrypt`, `sep encryptdir`, ...), byte-compatible with the web app. Extract the archive and put `sep` on your PATH. On macOS, a downloaded binary may need `xattr -d com.apple.quarantine sep` since it is not notarized.
+
+On Windows, put `sep.exe` anywhere and run it. The first launch of the GUI sets up PATH, the right-click menu and file types for your account (see [Automatic setup](#automatic-setup-path-right-click-menu-file-types)).
 
 ## What the CI does
 
-[`.github/workflows/build.yml`](.github/workflows/build.yml) runs on `windows-latest`:
+[`.github/workflows/build.yml`](.github/workflows/build.yml) runs a matrix of five jobs:
 
-1. Sets up the MSVC x64 environment.
-2. Configures with the `ci-release` CMake preset: Ninja + MSVC, vcpkg manifest mode, `x64-windows-static` triplet (OpenSSL and zlib linked in, static CRT).
-3. Builds `sep.exe`.
-4. Runs `sep selftest`, which decrypts ciphertexts produced by the real `sep-crypto.js` and round-trips fresh data. A failure here fails the build.
-5. Runs an encrypt/decrypt smoke test through the CLI.
-6. Uploads `sep.exe` as an artifact, and attaches it to a Release on `v*` tags.
+1. Builds with CMake and vcpkg (OpenSSL and zlib linked statically; Windows uses MSVC with the static CRT via the `ci-release` preset).
+2. Runs `sep selftest` on that build, which decrypts ciphertexts produced by the real `sep-crypto.js` and round-trips fresh data. A failure fails the job.
+3. Packages the binary and uploads it as an artifact.
+4. On `v*` tags, a final job collects every artifact, writes checksums and publishes the release.
 
 ## Building locally
 
-Requires Windows, a C++17 compiler (Visual Studio 2022 recommended) and CMake 3.20+. OpenSSL and zlib come from vcpkg, declared in `vcpkg.json`.
+Linux/macOS (CLI only), with OpenSSL and zlib dev packages installed:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/sep selftest
+```
+
+Windows (GUI + CLI):
+
+Requires a C++17 compiler (Visual Studio 2022 recommended) and CMake 3.20+. OpenSSL and zlib come from vcpkg, declared in `vcpkg.json`.
 
 One-time vcpkg setup:
 
