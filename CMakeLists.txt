@@ -52,6 +52,31 @@ else()
         src/shell_integration_posix.cpp
     )
     add_executable(sep ${CORE_SOURCES} ${APP_SOURCES})
+
+    # Optional native GUI: GTK3 on Linux (separate `sep-gui` executable, so the CLI stays
+    # small and fully static). Cocoa on macOS is added below. Turn off with -DSEP_BUILD_GUI=OFF.
+    option(SEP_BUILD_GUI "Build the native GUI (GTK3 on Linux, Cocoa on macOS)" ON)
+    if(SEP_BUILD_GUI AND APPLE)
+        enable_language(OBJCXX)
+        add_executable(sep-gui ${CORE_SOURCES} src/gui_core.cpp src/gui_cocoa.mm)
+        target_include_directories(sep-gui PRIVATE src)
+        target_compile_options(sep-gui PRIVATE -fobjc-arc)
+        target_link_libraries(sep-gui PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads "-framework Cocoa")
+    endif()
+    if(SEP_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig QUIET)
+        if(PKG_CONFIG_FOUND)
+            pkg_check_modules(GTK3 QUIET IMPORTED_TARGET gtk+-3.0)
+        endif()
+        if(GTK3_FOUND)
+            add_executable(sep-gui ${CORE_SOURCES} src/gui_core.cpp src/gui_gtk.cpp)
+            target_include_directories(sep-gui PRIVATE src)
+            target_link_libraries(sep-gui PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS} PkgConfig::GTK3)
+            target_compile_options(sep-gui PRIVATE -Wall -Wextra)
+        else()
+            message(STATUS "GTK3 not found - skipping sep-gui (CLI only)")
+        endif()
+    endif()
 endif()
 
 target_include_directories(sep PRIVATE src)
@@ -61,7 +86,7 @@ if(WIN32)
         target_compile_definitions(${tgt} PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000 UNICODE _UNICODE)
         target_link_libraries(${tgt} PRIVATE
             OpenSSL::Crypto ZLIB::ZLIB
-            ws2_32 crypt32 comctl32 ole32 oleaut32 uuid shell32 gdi32 comdlg32 user32 advapi32 msimg32 uxtheme
+            ws2_32 crypt32 comctl32 ole32 oleaut32 uuid shell32 gdi32 comdlg32 user32 advapi32 msimg32 uxtheme dwmapi
         )
     endforeach()
 else()

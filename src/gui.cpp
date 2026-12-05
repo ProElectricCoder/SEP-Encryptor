@@ -11,6 +11,7 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <uxtheme.h>
+#include <dwmapi.h>
 #include <process.h>
 
 #include <algorithm>
@@ -129,6 +130,8 @@ TRIVERTEX makeVertex(LONG x, LONG y, COLORREF c) {
     return v;
 }
 
+void drawDecor(HDC memDC, int w, int h); // cards + header, defined once fonts/DPI helpers exist
+
 HBITMAP buildGradientBitmap(HDC refDC, int w, int h) {
     if (w <= 0 || h <= 0) return nullptr;
     HDC memDC = CreateCompatibleDC(refDC);
@@ -151,6 +154,8 @@ HBITMAP buildGradientBitmap(HDC refDC, int w, int h) {
         GradientFill(memDC, v, 4, tri, 2, GRADIENT_FILL_TRIANGLE);
     }
 
+    drawDecor(memDC, w, h);
+
     SelectObject(memDC, old);
     DeleteDC(memDC);
     return bmp;
@@ -171,6 +176,7 @@ enum : int {
     ID_BTN_SHELL_TOGGLE,
     ID_STATIC_LBL_FILES, ID_STATIC_LBL_STRATEGY, ID_STATIC_LBL_KEY,
     ID_STATIC_LBL_PWD, ID_STATIC_LBL_PWD2, ID_STATIC_LBL_OUT,
+    ID_STATIC_TITLE_ENC, ID_STATIC_TITLE_OUT,
 };
 
 constexpr UINT WM_APP_PROGRESS = WM_APP + 1; // wParam=done, lParam=total
@@ -212,6 +218,65 @@ HBRUSH g_hFieldBrush = nullptr;
 HFONT g_hFont = nullptr;
 
 int S(int px) { return MulDiv(px, g_dpiScale100, 100); }
+
+// ---------------------------------------------------------------------------
+// Layout state. Everything is laid out in 96-DPI units by relayout() and scaled
+// with S(); the cards and header are painted into the background bitmap.
+// ---------------------------------------------------------------------------
+constexpr int kClientW = 856;
+HFONT g_hFontBold = nullptr, g_hFontTitle = nullptr;
+std::vector<RECT> g_cards;      // device pixels
+int g_totalH = 640;             // 96-DPI units
+bool g_ready = false;
+DWORD g_winStyle = 0;
+void relayout();
+
+void drawDecor(HDC memDC, int w, int h) {
+    (void)h;
+    // Cards: translucent panels with a hairline border, clipped to rounded corners.
+    for (const RECT& c : g_cards) {
+        int rad = S(14);
+        HRGN rgn = CreateRoundRectRgn(c.left, c.top, c.right + 1, c.bottom + 1, rad, rad);
+        SelectClipRgn(memDC, rgn);
+        HDC tmp = CreateCompatibleDC(memDC);
+        HBITMAP tb = CreateCompatibleBitmap(memDC, c.right - c.left, c.bottom - c.top);
+        HGDIOBJ oldTb = SelectObject(tmp, tb);
+        HBRUSH fill = CreateSolidBrush(RGB(10, 14, 28));
+        RECT full{ 0, 0, c.right - c.left, c.bottom - c.top };
+        FillRect(tmp, &full, fill);
+        DeleteObject(fill);
+        BLENDFUNCTION bf{ AC_SRC_OVER, 0, 150, 0 };
+        AlphaBlend(memDC, c.left, c.top, c.right - c.left, c.bottom - c.top, tmp, 0, 0, c.right - c.left, c.bottom - c.top, bf);
+        SelectObject(tmp, oldTb); DeleteObject(tb); DeleteDC(tmp);
+        SelectClipRgn(memDC, nullptr);
+        DeleteObject(rgn);
+
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(34, 46, 66));
+        HGDIOBJ op = SelectObject(memDC, pen), ob = SelectObject(memDC, GetStockObject(NULL_BRUSH));
+        RoundRect(memDC, c.left, c.top, c.right, c.bottom, rad, rad);
+        SelectObject(memDC, op); SelectObject(memDC, ob);
+        DeleteObject(pen);
+    }
+    // Header: logo, title, tagline.
+    int icon = S(40);
+    HICON hi = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, icon, icon, LR_DEFAULTCOLOR));
+    if (hi) { DrawIconEx(memDC, S(20), S(14), hi, icon, icon, 0, nullptr, DI_NORMAL); DestroyIcon(hi); }
+    SetBkMode(memDC, TRANSPARENT);
+    if (g_hFontTitle) {
+        HGDIOBJ of = SelectObject(memDC, g_hFontTitle);
+        SetTextColor(memDC, brand::kText1);
+        RECT tr{ S(70), S(10), w - S(20), S(40) };
+        DrawTextW(memDC, L"SEP Encryptor", -1, &tr, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        SelectObject(memDC, of);
+    }
+    if (g_hFont) {
+        HGDIOBJ of = SelectObject(memDC, g_hFont);
+        SetTextColor(memDC, brand::kText3);
+        RECT sr{ S(71), S(38), w - S(20), S(58) };
+        DrawTextW(memDC, L"SEP1 + AES-256-GCM  |  compatible with the web app", -1, &sr, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        SelectObject(memDC, of);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Strategy <-> combo/radio mapping
@@ -270,9 +335,7 @@ void updateCredUI() {
     ShowWindow(g_hPwd, showPwd ? SW_SHOW : SW_HIDE);
     ShowWindow(g_hLbl2, showPwd2 ? SW_SHOW : SW_HIDE);
     ShowWindow(g_hPwd2, showPwd2 ? SW_SHOW : SW_HIDE);
-    // Child windows hide on top of the custom-painted background; repaint
-    // the parent so no stale control pixels are left behind.
-    InvalidateRect(g_hwnd, nullptr, TRUE);
+    relayout(); // re-flow the cards so hidden rows leave no gap
 }
 
 // ---------------------------------------------------------------------------
@@ -693,10 +756,20 @@ void buildControls(HWND hwnd) {
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
     ncm.lfMessageFont.lfHeight = MulDiv(ncm.lfMessageFont.lfHeight, static_cast<int>(dpi), 96);
     g_hFont = CreateFontIndirectW(&ncm.lfMessageFont);
+    {
+        LOGFONTW lf = ncm.lfMessageFont;
+        lf.lfWeight = FW_SEMIBOLD;
+        g_hFontBold = CreateFontIndirectW(&lf);
+        lf.lfHeight = lf.lfHeight * 17 / 10;
+        lf.lfWeight = FW_BOLD;
+        g_hFontTitle = CreateFontIndirectW(&lf);
+    }
 
     g_hFieldBrush = CreateSolidBrush(brand::kFieldBg);
 
-    mk(L"STATIC", L"Files", 0, 16, 12, 200, 18, hwnd, ID_STATIC_LBL_FILES);
+    SendMessageW(mk(L"STATIC", L"Files", 0, 16, 12, 200, 18, hwnd, ID_STATIC_LBL_FILES), WM_SETFONT, reinterpret_cast<WPARAM>(g_hFontBold), TRUE);
+    SendMessageW(mk(L"STATIC", L"Encryption", 0, 0, 0, 200, 18, hwnd, ID_STATIC_TITLE_ENC), WM_SETFONT, reinterpret_cast<WPARAM>(g_hFontBold), TRUE);
+    SendMessageW(mk(L"STATIC", L"Output", 0, 0, 0, 200, 18, hwnd, ID_STATIC_TITLE_OUT), WM_SETFONT, reinterpret_cast<WPARAM>(g_hFontBold), TRUE);
     mkButton(L"Add Files...", 480, 8, 100, 26, hwnd, ID_BTN_ADD_FILES);
     mkButton(L"Add Folder...", 586, 8, 100, 26, hwnd, ID_BTN_ADD_FOLDER);
     mkButton(L"Remove", 692, 8, 68, 26, hwnd, ID_BTN_REMOVE);
@@ -717,7 +790,7 @@ void buildControls(HWND hwnd) {
     col.pszText = const_cast<LPWSTR>(L"Location"); col.cx = S(360); ListView_InsertColumn(g_hList, 1, &col);
     col.pszText = const_cast<LPWSTR>(L"Size"); col.cx = S(100); ListView_InsertColumn(g_hList, 2, &col);
 
-    g_hFileCount = mk(L"STATIC", L"No files selected", 0, 16, 236, 400, 18, hwnd, ID_STATIC_FILECOUNT);
+    g_hFileCount = mk(L"STATIC", L"No files selected", 0, 16, 236, 600, 18, hwnd, ID_STATIC_FILECOUNT);
 
     int y = 264;
     mk(L"STATIC", L"Strategy", 0, 16, y, 200, 18, hwnd, ID_STATIC_LBL_STRATEGY);
@@ -773,6 +846,111 @@ void buildControls(HWND hwnd) {
 void refreshShellToggleLabel() {
     SetWindowTextW(g_hShellToggle, shell::isContextMenuInstalled() ? L"Remove SEP integration" : L"Add SEP integration");
     InvalidateRect(g_hShellToggle, nullptr, TRUE);
+}
+
+void place(int id, int x, int y, int w, int h) {
+    HWND c = GetDlgItem(g_hwnd, id);
+    if (c) SetWindowPos(c, nullptr, S(x), S(y), S(w), S(h), SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void relayout() {
+    if (!g_hwnd || !g_hList) return;
+    g_cards.clear();
+    auto addCard = [](int top, int bottom) {
+        g_cards.push_back(RECT{ S(16), S(top), S(840), S(bottom) });
+    };
+    const int L = 32, R = 824, W = R - L;
+    int y = 70;
+
+    // --- Files card ---
+    int top = y;
+    place(ID_STATIC_LBL_FILES, L, y + 14, 120, 20);
+    place(ID_BTN_ADD_FILES,   R - 384, y + 10, 104, 28);
+    place(ID_BTN_ADD_FOLDER,  R - 272, y + 10, 112, 28);
+    place(ID_BTN_REMOVE,      R - 152, y + 10, 76, 28);
+    place(ID_BTN_CLEAR,       R - 68,  y + 10, 68, 28);
+    place(ID_LISTVIEW, L, y + 48, W, 168);
+    place(ID_STATIC_FILECOUNT, L, y + 224, 600, 18);
+    {
+        int lw = S(W) - GetSystemMetricsForDpi(SM_CXVSCROLL, static_cast<UINT>(g_dpiScale100 * 96 / 100));
+        ListView_SetColumnWidth(g_hList, 0, lw * 36 / 100);
+        ListView_SetColumnWidth(g_hList, 1, lw * 46 / 100);
+        ListView_SetColumnWidth(g_hList, 2, lw * 18 / 100);
+    }
+    y += 252;
+    addCard(top, y);
+    y += 12;
+
+    // --- Encryption card ---
+    top = y;
+    int sel = static_cast<int>(SendMessageW(g_hCombo, CB_GETCURSEL, 0, 0));
+    Strategy st = currentStrategy();
+    place(ID_STATIC_TITLE_ENC, L, y + 14, 200, 20);
+    place(ID_STATIC_LBL_STRATEGY, L, y + 40, 200, 18);
+    place(ID_COMBO_STRATEGY, L, y + 58, 520, 240);
+    int cy = y + 94;
+    if (sel == 1) {
+        place(ID_RADIO_SAME, L, cy, 270, 22);
+        place(ID_RADIO_DIFF, L + 286, cy, 270, 22);
+        cy += 32;
+    }
+    if (strategyNeedsKey(st)) {
+        place(ID_STATIC_LBL_KEY, L, cy, 200, 18);
+        place(ID_BTN_LOAD_KEY, L, cy + 20, 110, 28);
+        place(ID_BTN_GEN_KEY, L + 118, cy + 20, 140, 28);
+        place(ID_STATIC_KEY_STATUS, L + 270, cy + 26, 300, 18);
+        cy += 58;
+    }
+    if (strategyNeedsPassword(st)) {
+        place(ID_STATIC_LBL_PWD, L, cy, 260, 18);
+        place(ID_EDIT_PASSWORD, L, cy + 20, 440, 26);
+        cy += 58;
+    }
+    if (strategyNeedsPassword2(st)) {
+        place(ID_STATIC_LBL_PWD2, L, cy, 260, 18);
+        place(ID_EDIT_PASSWORD2, L, cy + 20, 440, 26);
+        cy += 58;
+    }
+    y = cy + 2;
+    addCard(top, y);
+    y += 12;
+
+    // --- Output card ---
+    top = y;
+    place(ID_STATIC_TITLE_OUT, L, y + 14, 200, 20);
+    place(ID_STATIC_LBL_OUT, L, y + 40, 400, 18);
+    place(ID_EDIT_OUTDIR, L, y + 60, W - 112, 26);
+    place(ID_BTN_BROWSE_OUTDIR, R - 100, y + 59, 100, 28);
+    y += 100;
+    addCard(top, y);
+    y += 14;
+
+    // --- Actions ---
+    place(ID_BTN_ENCRYPT, 16, y, 406, 46);
+    place(ID_BTN_DECRYPT, 434, y, 406, 46);
+    y += 58;
+    place(ID_PROGRESS, 16, y, 824, 12);
+    y += 20;
+    place(ID_STATIC_STATUS, 18, y + 4, 600, 20);
+    place(ID_BTN_SHELL_TOGGLE, 636, y, 204, 28);
+    y += 42;
+    g_totalH = y;
+
+    if (g_ready) {
+        UINT dpi = GetDpiForWindow(g_hwnd);
+        RECT want{ 0, 0, S(kClientW), S(g_totalH) };
+        AdjustWindowRectExForDpi(&want, g_winStyle, FALSE, WS_EX_ACCEPTFILES, dpi);
+        SetWindowPos(g_hwnd, nullptr, 0, 0, want.right - want.left, want.bottom - want.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        HDC hdc = GetDC(g_hwnd);
+        RECT rc; GetClientRect(g_hwnd, &rc);
+        if (HBITMAP nb = buildGradientBitmap(hdc, rc.right, rc.bottom)) {
+            if (g_hGradientBitmap) DeleteObject(g_hGradientBitmap);
+            g_hGradientBitmap = nb;
+        }
+        ReleaseDC(g_hwnd, hdc);
+        RedrawWindow(g_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1084,7 +1262,7 @@ int run(HINSTANCE hInstance, int nCmdShow, const std::vector<std::string>& initi
 
     const DWORD winStyle = (WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX & ~WS_THICKFRAME);
     UINT sysDpi = GetDpiForSystem();
-    RECT r{ 0, 0, MulDiv(856, static_cast<int>(sysDpi), 96), MulDiv(640, static_cast<int>(sysDpi), 96) };
+    RECT r{ 0, 0, MulDiv(kClientW, static_cast<int>(sysDpi), 96), MulDiv(700, static_cast<int>(sysDpi), 96) };
     AdjustWindowRectExForDpi(&r, winStyle, FALSE, WS_EX_ACCEPTFILES, sysDpi);
     HWND hwnd = CreateWindowExW(WS_EX_ACCEPTFILES,
                                  kWindowClassName, L"SEP Encryptor",
@@ -1093,15 +1271,21 @@ int run(HINSTANCE hInstance, int nCmdShow, const std::vector<std::string>& initi
                                  nullptr, nullptr, hInstance, nullptr);
     if (!hwnd) { if (hMutex) CloseHandle(hMutex); return 1; }
 
-    // Controls were laid out at this window's real DPI (which can differ from the
-    // system DPI on multi-monitor setups), so size the window to match them.
+    // Dark title bar that blends into the gradient (Windows 10 20H1+ for the dark flag;
+    // caption/text/border colors need Windows 11 and are silently ignored elsewhere).
     {
-        UINT dpi = GetDpiForWindow(hwnd);
-        RECT want{ 0, 0, MulDiv(856, static_cast<int>(dpi), 96), MulDiv(640, static_cast<int>(dpi), 96) };
-        AdjustWindowRectExForDpi(&want, winStyle, FALSE, WS_EX_ACCEPTFILES, dpi);
-        SetWindowPos(hwnd, nullptr, 0, 0, want.right - want.left, want.bottom - want.top,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        BOOL dark = TRUE;
+        DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
+        COLORREF cap = RGB(5, 5, 16), txt = brand::kText1, border = RGB(34, 46, 66);
+        DwmSetWindowAttribute(hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &cap, sizeof(cap));
+        DwmSetWindowAttribute(hwnd, 36 /*DWMWA_TEXT_COLOR*/, &txt, sizeof(txt));
+        DwmSetWindowAttribute(hwnd, 34 /*DWMWA_BORDER_COLOR*/, &border, sizeof(border));
     }
+
+    // Controls were laid out at this window's real DPI; now size the window to fit them.
+    g_winStyle = winStyle;
+    g_ready = true;
+    relayout();
 
     if (intent == ShellIntent::LoadKey) {
         for (auto& p : initialPaths) loadKeyFromFile(utf8ToWide(p));

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SEP Encryptor
+Comment=Encrypt and decrypt files (SEP1 + AES-256-GCM)
+Exec=sep-gui %F
+Icon=sep-encryptor
+Terminal=false
+Categories=Utility;Security;

@@ -81,6 +81,10 @@ jobs:
             sudo apt-get update && sudo apt-get install -y ninja-build cmake pkg-config curl zip unzip tar
           fi
 
+      - name: GTK for the Linux GUI
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev librsvg2-common pkg-config
+
       - name: Configure and build (Linux/macOS)
         if: runner.os != 'Windows'
         run: |
@@ -93,12 +97,22 @@ jobs:
         if: runner.os != 'Windows'
         run: ./build/sep selftest
 
-      - name: Package (Linux/macOS)
-        if: runner.os != 'Windows'
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
         run: |
-          mkdir -p dist
+          mkdir -p dist stage
+          strip build/sep build/sep-gui || true
+          cp build/sep build/sep-gui packaging/linux/* stage/
+          tar -C stage -czf "dist/${{ matrix.asset }}" .
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist stage
           strip build/sep || true
-          tar -C build -czf "dist/${{ matrix.asset }}" sep
+          scripts/package-macos-app.sh build stage 5
+          cp build/sep stage/sep
+          tar -C stage -czf "dist/${{ matrix.asset }}" .
 
       - uses: actions/upload-artifact@v4
         with:

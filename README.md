@@ -31,15 +31,17 @@ git push origin v5
 
 The workflow then builds every target below, runs `sep selftest` on each, and attaches the results (plus `SHA256SUMS.txt`) to a new release on the [Releases page](https://github.com/ProElectricCoder/SEP-Encryptor/releases). Untagged builds are available as artifacts on the [Actions tab](https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml).
 
-| Platform | File | Includes |
+| Platform | File | Contents |
 |---|---|---|
 | Windows x64 | `sep-windows-x64.zip` | `sep.exe` (GUI) and `sep.com` (terminal CLI), right-click menu, PATH and file-type setup |
-| Linux x64 | `sep-linux-x64.tar.gz` | CLI |
-| Linux arm64 | `sep-linux-arm64.tar.gz` | CLI |
-| macOS Apple Silicon | `sep-macos-arm64.tar.gz` | CLI |
-| macOS Intel | `sep-macos-x64.tar.gz` | CLI |
+| Linux x64 / arm64 | `sep-linux-x64.tar.gz`, `sep-linux-arm64.tar.gz` | `sep` (static CLI), `sep-gui` (GTK 3 GUI), desktop entry, `install.sh` |
+| macOS Apple Silicon / Intel | `sep-macos-arm64.tar.gz`, `sep-macos-x64.tar.gz` | `SEP Encryptor.app` (native AppKit GUI) and `sep` (CLI) |
 
-The GUI and Explorer integration use the Win32 API, so they are Windows-only. On Linux and macOS you get the same encryption engine through the command line (`sep encrypt`, `sep decrypt`, `sep encryptdir`, ...), byte-compatible with the web app. Extract the archive and put `sep` on your PATH. On macOS, a downloaded binary may need `xattr -d com.apple.quarantine sep` since it is not notarized.
+Each platform has its own GUI code, so nothing is bundled that the platform does not need: the Windows GUI is plain Win32 (`src/gui.cpp`), Linux uses the system GTK 3 (`src/gui_gtk.cpp`), and macOS uses the system AppKit (`src/gui_cocoa.mm`). They share the encryption core and the batch logic in `src/gui_core.cpp`. No Qt, no bundled toolkit, no runtime download. The Linux GUI needs GTK 3 installed (it is on practically every desktop distro; `librsvg` supplies the logo).
+
+The Explorer right-click menu, PATH setup and file-type registration are Windows-only.
+
+**Linux:** extract, then `./install.sh` puts `sep` and `sep-gui` in `~/.local/bin` and adds an app-menu entry. **macOS:** drag `SEP Encryptor.app` to Applications. It is ad-hoc signed, not notarized, so the first launch needs right-click, Open (or `xattr -dr com.apple.quarantine "SEP Encryptor.app"`).
 
 On Windows, extract the zip anywhere and double-click `sep.exe`. The first launch copies both files to `%LOCALAPPDATA%\Programs\SEP` (so the command is always `sep`, whatever the download was called) and sets up PATH, the right-click menu and file types for your account (see [Automatic setup](#automatic-setup-path-right-click-menu-file-types)).
 
@@ -54,12 +56,13 @@ On Windows, extract the zip anywhere and double-click `sep.exe`. The first launc
 
 ## Building locally
 
-Linux/macOS (CLI only), with OpenSSL and zlib dev packages installed:
+Linux/macOS, with OpenSSL and zlib dev packages installed (and GTK 3 dev packages on Linux for `sep-gui`; pass `-DSEP_BUILD_GUI=OFF` for the CLI only):
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/sep selftest
+./build/sep-gui          # Linux/macOS GUI
 ```
 
 Windows (GUI + CLI):
