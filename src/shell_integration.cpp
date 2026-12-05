@@ -23,7 +23,7 @@ namespace sep::shell {
 
 namespace {
 
-constexpr DWORD kSetupVersion = 1;
+constexpr DWORD kSetupVersion = 2; // 2: install a copy into %LOCALAPPDATA%\Programs\SEP (sep.exe + sep.com)
 
 std::wstring utf8ToWide(const std::string& s) {
     if (s.empty()) return {};
@@ -53,6 +53,15 @@ std::wstring trimTrailingSlash(std::wstring s) {
     while (!s.empty() && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
     return s;
 }
+
+std::wstring installDir() {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, static_cast<DWORD>(sizeof(buf) / sizeof(buf[0])));
+    if (n == 0 || n >= sizeof(buf) / sizeof(buf[0])) return L"";
+    return std::wstring(buf, n) + L"\\Programs\\SEP";
+}
+
+bool fileExistsW(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 bool setStringValue(const std::wstring& subkey, const wchar_t* valueName, const std::wstring& value) {
     HKEY hKey;
@@ -284,6 +293,7 @@ InstallResult addExeDirToUserPath(const std::string& exePathUtf8) {
 
 InstallResult removeExeDirFromUserPath(const std::string& exePathUtf8) {
     std::wstring exeDir = trimTrailingSlash(dirOnlyW(utf8ToWide(exePathUtf8)));
+    std::wstring instDir = installDir();
     DWORD type = REG_EXPAND_SZ;
     std::wstring currentPath = readUserPath(&type);
 
@@ -294,7 +304,7 @@ InstallResult removeExeDirFromUserPath(const std::string& exePathUtf8) {
         size_t semi = currentPath.find(L';', start);
         std::wstring seg = currentPath.substr(start, semi == std::wstring::npos ? std::wstring::npos : semi - start);
         if (!seg.empty()) {
-            if (iequalsW(trimTrailingSlash(seg), exeDir)) {
+            if (iequalsW(trimTrailingSlash(seg), exeDir) || (!instDir.empty() && iequalsW(trimTrailingSlash(seg), instDir))) {
                 removedAny = true;
             } else {
                 if (!rebuilt.empty()) rebuilt += L';';
@@ -403,17 +413,43 @@ void markAutoSetupDone() {
     }
 }
 
-InstallResult runFullSetup(const std::string& exePath) {
-    InstallResult pathRes = addExeDirToUserPath(exePath);
-    InstallResult menuRes = installContextMenu(exePath);
-    InstallResult assocRes = registerFileAssociations(exePath);
+InstallResult runFullSetup(const std::string& exePathUtf8) {
+    // Install a stable copy as <LocalAppData>\Programs\SEP\sep.exe (+ sep.com if it sits
+    // next to the running exe) so the command is always called `sep`, whatever this file
+    // was downloaded as, and PATH/menu entries don't point into a Downloads folder.
+    std::wstring src = utf8ToWide(exePathUtf8);
+    std::wstring srcDir = trimTrailingSlash(dirOnlyW(src));
+    // Run from sep.com (the terminal build)? The GUI exe we need to install is its sibling.
+    if (src.size() > 4 && iequalsW(src.substr(src.size() - 4), L".com")) src = srcDir + L"\\sep.exe";
+    std::wstring dst = installDir();
+    std::string note;
+    std::string effective = exePathUtf8;
+    if (!dst.empty() && fileExistsW(src)) {
+        if (!iequalsW(srcDir, dst)) {
+            SHCreateDirectoryExW(nullptr, dst.c_str(), nullptr);
+            bool copied = CopyFileW(src.c_str(), (dst + L"\\sep.exe").c_str(), FALSE) != 0;
+            std::wstring srcCom = srcDir + L"\\sep.com";
+            if (fileExistsW(srcCom)) CopyFileW(srcCom.c_str(), (dst + L"\\sep.com").c_str(), FALSE);
+            if (copied || fileExistsW(dst + L"\\sep.exe")) {
+                effective = wideToUtf8(dst + L"\\sep.exe");
+                note = copied ? "Installed to " + wideToUtf8(dst) + ". " : "Using existing install in " + wideToUtf8(dst) + ". ";
+                // Drop the stale PATH entry an older version added for the download folder.
+                removeExeDirFromUserPath(exePathUtf8);
+            }
+        } else {
+            effective = wideToUtf8(dst + L"\\sep.exe");
+        }
+    }
+    InstallResult pathRes = addExeDirToUserPath(effective);
+    InstallResult menuRes = installContextMenu(effective);
+    InstallResult assocRes = registerFileAssociations(effective);
     markAutoSetupDone();
 
     InstallResult res;
     res.ok = pathRes.ok && menuRes.ok && assocRes.ok;
     res.message = res.ok
-        ? "SEP is set up: added to PATH, right-click menu, and .sep/.enc file types. " + assocRes.message
-        : "Setup finished with problems: " + pathRes.message + " " + menuRes.message + " " + assocRes.message;
+        ? note + "SEP is set up: added to PATH, right-click menu, and .sep/.enc file types. " + assocRes.message
+        : note + "Setup finished with problems: " + pathRes.message + " " + menuRes.message + " " + assocRes.message;
     return res;
 }
 

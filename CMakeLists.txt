@@ -34,6 +34,15 @@ if(WIN32)
         src/shell_integration.cpp # Explorer right-click menu, PATH, file types (HKCU, no admin)
     )
     add_executable(sep WIN32 ${CORE_SOURCES} ${APP_SOURCES} resources/app.rc)
+
+    # sep.com: a console-subsystem build of the CLI only. In cmd/PowerShell, `sep ...`
+    # resolves .com before .exe, so terminals wait for it and show its output properly
+    # (a GUI-subsystem exe returns to the prompt immediately). Double-clicking sep.exe
+    # still opens the GUI without a console flash.
+    add_executable(sep_cli ${CORE_SOURCES}
+        src/main_cli_win.cpp src/cli.cpp src/platform_win.cpp src/shell_integration.cpp
+        resources/app.rc)
+    set_target_properties(sep_cli PROPERTIES OUTPUT_NAME sep SUFFIX ".com" PDB_NAME sep_cli)
 else()
     # Linux / macOS: command-line build only (the GUI and shell integration are Win32).
     set(APP_SOURCES
@@ -47,11 +56,14 @@ endif()
 
 target_include_directories(sep PRIVATE src)
 if(WIN32)
-    target_compile_definitions(sep PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000 UNICODE _UNICODE)
-    target_link_libraries(sep PRIVATE
-        OpenSSL::Crypto ZLIB::ZLIB
-        ws2_32 crypt32 comctl32 ole32 oleaut32 uuid shell32 gdi32 comdlg32 user32 advapi32 msimg32 uxtheme
-    )
+    target_include_directories(sep_cli PRIVATE src)
+    foreach(tgt sep sep_cli)
+        target_compile_definitions(${tgt} PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000 UNICODE _UNICODE)
+        target_link_libraries(${tgt} PRIVATE
+            OpenSSL::Crypto ZLIB::ZLIB
+            ws2_32 crypt32 comctl32 ole32 oleaut32 uuid shell32 gdi32 comdlg32 user32 advapi32 msimg32 uxtheme
+        )
+    endforeach()
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(sep PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
@@ -62,15 +74,20 @@ else()
 endif()
 
 if(MSVC)
-    target_compile_options(sep PRIVATE /utf-8 /W4)
-    # app.rc already embeds resources/app.manifest; stop the linker adding a second one (CVT1100).
-    target_link_options(sep PRIVATE /MANIFEST:NO)
+    foreach(tgt sep sep_cli)
+        target_compile_options(${tgt} PRIVATE /utf-8 /W4)
+        # app.rc already embeds resources/app.manifest; stop the linker adding a second one (CVT1100).
+        target_link_options(${tgt} PRIVATE /MANIFEST:NO)
+    endforeach()
 elseif(WIN32)
     # -municode selects the wWinMain/wmain wide-character CRT entry point.
     # The three -static* flags fold the mingw runtime into sep.exe so nothing
     # besides standard Windows DLLs is needed to run it.
-    target_compile_options(sep PRIVATE -municode -Wall -Wextra)
-    target_link_options(sep PRIVATE -municode -mwindows -static-libgcc -static-libstdc++ -static)
+    foreach(tgt sep sep_cli)
+        target_compile_options(${tgt} PRIVATE -municode -Wall -Wextra)
+        target_link_options(${tgt} PRIVATE -municode -static-libgcc -static-libstdc++ -static)
+    endforeach()
+    target_link_options(sep PRIVATE -mwindows)
 endif()
 
 # `sep selftest` right after building is the fastest way to confirm this

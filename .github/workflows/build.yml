@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows-x64, os: windows-latest,   triplet: x64-windows-static, asset: sep-windows-x64.exe }
+          - { name: windows-x64, os: windows-latest,   triplet: x64-windows-static, asset: sep-windows-x64.zip }
           - { name: linux-x64,   os: ubuntu-latest,    triplet: x64-linux,         asset: sep-linux-x64.tar.gz }
           - { name: linux-arm64, os: ubuntu-24.04-arm, triplet: arm64-linux,       asset: sep-linux-arm64.tar.gz }
           - { name: macos-arm64, os: macos-latest,     triplet: arm64-osx,         asset: sep-macos-arm64.tar.gz }
@@ -49,22 +49,21 @@ jobs:
           cmake --preset ci-release
           cmake --build --preset ci-release
 
-      # sep.exe is a GUI-subsystem binary that attaches to the parent console,
-      # so the shell would not wait for it: run via Start-Process -Wait and
-      # check the exit code explicitly.
+      # sep.com is the console build of the CLI, so it runs synchronously and
+      # $LASTEXITCODE is reliable.
       - name: Self-test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $p = Start-Process "$PWD\build\ci-release\sep.exe" -ArgumentList "selftest" -Wait -PassThru -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw "sep selftest failed (exit $($p.ExitCode))" }
+          & "$PWD\build\ci-release\sep.com" selftest
+          if ($LASTEXITCODE -ne 0) { throw "sep selftest failed (exit $LASTEXITCODE)" }
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item build\ci-release\sep.exe "dist\${{ matrix.asset }}"
+          Compress-Archive -Path build\ci-release\sep.exe, build\ci-release\sep.com -DestinationPath "dist\${{ matrix.asset }}"
 
       # ---------------- Linux / macOS (command-line build) ----------------
       - name: Locate vcpkg (Linux/macOS)

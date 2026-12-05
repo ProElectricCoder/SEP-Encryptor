@@ -33,7 +33,7 @@ The workflow then builds every target below, runs `sep selftest` on each, and at
 
 | Platform | File | Includes |
 |---|---|---|
-| Windows x64 | `sep-windows-x64.exe` | GUI, CLI, right-click menu, PATH and file-type setup |
+| Windows x64 | `sep-windows-x64.zip` | `sep.exe` (GUI) and `sep.com` (terminal CLI), right-click menu, PATH and file-type setup |
 | Linux x64 | `sep-linux-x64.tar.gz` | CLI |
 | Linux arm64 | `sep-linux-arm64.tar.gz` | CLI |
 | macOS Apple Silicon | `sep-macos-arm64.tar.gz` | CLI |
@@ -41,7 +41,7 @@ The workflow then builds every target below, runs `sep selftest` on each, and at
 
 The GUI and Explorer integration use the Win32 API, so they are Windows-only. On Linux and macOS you get the same encryption engine through the command line (`sep encrypt`, `sep decrypt`, `sep encryptdir`, ...), byte-compatible with the web app. Extract the archive and put `sep` on your PATH. On macOS, a downloaded binary may need `xattr -d com.apple.quarantine sep` since it is not notarized.
 
-On Windows, put `sep.exe` anywhere and run it. The first launch of the GUI sets up PATH, the right-click menu and file types for your account (see [Automatic setup](#automatic-setup-path-right-click-menu-file-types)).
+On Windows, extract the zip anywhere and double-click `sep.exe`. The first launch copies both files to `%LOCALAPPDATA%\Programs\SEP` (so the command is always `sep`, whatever the download was called) and sets up PATH, the right-click menu and file types for your account (see [Automatic setup](#automatic-setup-path-right-click-menu-file-types)).
 
 ## What the CI does
 
@@ -133,7 +133,7 @@ The first time the GUI starts, `sep.exe` sets itself up for your Windows
 account only. Everything is written under `HKEY_CURRENT_USER`, so there is
 no admin prompt and no installer:
 
-- **PATH**: the folder containing `sep.exe` is added to your user PATH, so
+- **PATH**: `%LOCALAPPDATA%\Programs\SEP` (where the first launch installs `sep.exe` and `sep.com`) is added to your user PATH, so
   `sep encrypt file.txt` works from any new terminal. Terminals that were
   already open need to be reopened.
 - **Right-click menu**: "Encrypt with SEP" for files and folders, and
@@ -150,9 +150,8 @@ no admin prompt and no installer:
 
 The bottom-right button in the GUI ("Remove SEP integration" / "Add SEP
 integration") toggles all of this, and `sep install-shell` /
-`sep uninstall-shell` do the same from a terminal. Moving `sep.exe` to a
-different folder? Run `sep install-shell` once from the new location so the
-PATH entry and menu commands point at it.
+`sep uninstall-shell` do the same from a terminal. Got a newer `sep.exe`? Run `sep install-shell` from the folder you extracted it to
+to replace the installed copy.
 
 Windows 11 note: the trimmed default right-click menu may put third-party
 entries under "Show more options". That is a Windows behavior this app can't
