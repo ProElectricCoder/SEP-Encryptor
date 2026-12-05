@@ -5,6 +5,7 @@
 #include "app_icon_svg.h"
 #include "gradient_css.h"
 #include <gtk/gtk.h>
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <thread>

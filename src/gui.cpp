@@ -226,6 +226,9 @@ int S(int px) { return MulDiv(px, g_dpiScale100, 100); }
 constexpr int kClientW = 856;
 HFONT g_hFontBold = nullptr, g_hFontTitle = nullptr;
 std::vector<RECT> g_cards;      // device pixels
+struct FieldPlate { RECT r; int ctlId; };
+std::vector<FieldPlate> g_fields; // rounded plates behind edits/combo
+int g_focusCtlId = 0;
 int g_totalH = 640;             // 96-DPI units
 bool g_ready = false;
 DWORD g_winStyle = 0;
@@ -256,6 +259,15 @@ void drawDecor(HDC memDC, int w, int h) {
         RoundRect(memDC, c.left, c.top, c.right, c.bottom, rad, rad);
         SelectObject(memDC, op); SelectObject(memDC, ob);
         DeleteObject(pen);
+    }
+    // Input plates: dark rounded fields that the edit/combo controls sit inside.
+    for (const FieldPlate& f : g_fields) {
+        HBRUSH fb = CreateSolidBrush(brand::kFieldBg);
+        HPEN fp = CreatePen(PS_SOLID, 1, brand::kPanelLine);
+        HGDIOBJ ob = SelectObject(memDC, fb), op = SelectObject(memDC, fp);
+        RoundRect(memDC, f.r.left, f.r.top, f.r.right, f.r.bottom, S(10), S(10));
+        SelectObject(memDC, ob); SelectObject(memDC, op);
+        DeleteObject(fb); DeleteObject(fp);
     }
     // Header: logo, title, tagline.
     int icon = S(40);
@@ -794,10 +806,11 @@ void buildControls(HWND hwnd) {
 
     int y = 264;
     mk(L"STATIC", L"Strategy", 0, 16, y, 200, 18, hwnd, ID_STATIC_LBL_STRATEGY);
-    g_hCombo = mk(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL, 16, y + 20, 460, 200, hwnd, ID_COMBO_STRATEGY);
+    g_hCombo = mk(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP, 16, y + 20, 460, 200, hwnd, ID_COMBO_STRATEGY);
     for (auto* item : kComboItems) SendMessageW(g_hCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
     SetWindowTheme(g_hCombo, L"DarkMode_CFD", nullptr);
-    SendMessageW(g_hCombo, CB_SETCURSEL, 1, 0); // default: both_pwd, matches the web app
+    SendMessageW(g_hCombo, CB_SETCURSEL, 1, 0);
+    SendMessageW(g_hCombo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), S(24)); // selection-field height // default: both_pwd, matches the web app
 
     g_hRadioSame = mk(L"BUTTON", L"Same password for both layers", BS_OWNERDRAW | WS_TABSTOP,
                        16, y + 50, 260, 20, hwnd, ID_RADIO_SAME);
@@ -812,15 +825,15 @@ void buildControls(HWND hwnd) {
 
     y += 60;
     mk(L"STATIC", L"Password", 0, 16, y, 200, 18, hwnd, ID_STATIC_LBL_PWD);
-    g_hPwd = mk(L"EDIT", L"", WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL, 16, y + 20, 400, 24, hwnd, ID_EDIT_PASSWORD);
+    g_hPwd = mk(L"EDIT", L"", ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP, 16, y + 20, 400, 24, hwnd, ID_EDIT_PASSWORD);
 
     y += 56;
     g_hLbl2 = mk(L"STATIC", L"AES layer password", 0, 16, y, 200, 18, hwnd, ID_STATIC_LBL_PWD2);
-    g_hPwd2 = mk(L"EDIT", L"", WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL, 16, y + 20, 400, 24, hwnd, ID_EDIT_PASSWORD2);
+    g_hPwd2 = mk(L"EDIT", L"", ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP, 16, y + 20, 400, 24, hwnd, ID_EDIT_PASSWORD2);
 
     y += 56;
     mk(L"STATIC", L"Output folder (blank = alongside source)", 0, 16, y, 320, 18, hwnd, ID_STATIC_LBL_OUT);
-    g_hOutDir = mk(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 16, y + 20, 700, 24, hwnd, ID_EDIT_OUTDIR);
+    g_hOutDir = mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 16, y + 20, 700, 24, hwnd, ID_EDIT_OUTDIR);
     mkButton(L"Browse...", 724, y + 19, 100, 26, hwnd, ID_BTN_BROWSE_OUTDIR);
 
     y += 60;
@@ -853,9 +866,17 @@ void place(int id, int x, int y, int w, int h) {
     if (c) SetWindowPos(c, nullptr, S(x), S(y), S(w), S(h), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// A 32px-high rounded plate at (x,y,w) with the control id inset inside it.
+void placeField(int id, int x, int y, int w, bool combo) {
+    g_fields.push_back({ RECT{ S(x), S(y), S(x + w), S(y + 32) }, id });
+    if (combo) place(id, x + 2, y + 4, w - 4, 260);
+    else place(id, x + 12, y + 6, w - 24, 20);
+}
+
 void relayout() {
     if (!g_hwnd || !g_hList) return;
     g_cards.clear();
+    g_fields.clear();
     auto addCard = [](int top, int bottom) {
         g_cards.push_back(RECT{ S(16), S(top), S(840), S(bottom) });
     };
@@ -887,8 +908,8 @@ void relayout() {
     Strategy st = currentStrategy();
     place(ID_STATIC_TITLE_ENC, L, y + 14, 200, 20);
     place(ID_STATIC_LBL_STRATEGY, L, y + 40, 200, 18);
-    place(ID_COMBO_STRATEGY, L, y + 58, 520, 240);
-    int cy = y + 94;
+    placeField(ID_COMBO_STRATEGY, L, y + 58, 560, true);
+    int cy = y + 100;
     if (sel == 1) {
         place(ID_RADIO_SAME, L, cy, 270, 22);
         place(ID_RADIO_DIFF, L + 286, cy, 270, 22);
@@ -903,13 +924,13 @@ void relayout() {
     }
     if (strategyNeedsPassword(st)) {
         place(ID_STATIC_LBL_PWD, L, cy, 260, 18);
-        place(ID_EDIT_PASSWORD, L, cy + 20, 440, 26);
-        cy += 58;
+        placeField(ID_EDIT_PASSWORD, L, cy + 20, 460, false);
+        cy += 64;
     }
     if (strategyNeedsPassword2(st)) {
         place(ID_STATIC_LBL_PWD2, L, cy, 260, 18);
-        place(ID_EDIT_PASSWORD2, L, cy + 20, 440, 26);
-        cy += 58;
+        placeField(ID_EDIT_PASSWORD2, L, cy + 20, 460, false);
+        cy += 64;
     }
     y = cy + 2;
     addCard(top, y);
@@ -919,9 +940,9 @@ void relayout() {
     top = y;
     place(ID_STATIC_TITLE_OUT, L, y + 14, 200, 20);
     place(ID_STATIC_LBL_OUT, L, y + 40, 400, 18);
-    place(ID_EDIT_OUTDIR, L, y + 60, W - 112, 26);
-    place(ID_BTN_BROWSE_OUTDIR, R - 100, y + 59, 100, 28);
-    y += 100;
+    placeField(ID_EDIT_OUTDIR, L, y + 60, W - 112, false);
+    place(ID_BTN_BROWSE_OUTDIR, R - 100, y + 60, 100, 32);
+    y += 108;
     addCard(top, y);
     y += 14;
 
@@ -992,6 +1013,15 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
                 SelectObject(memDC, old);
                 DeleteDC(memDC);
+                if (g_focusCtlId) {
+                    for (const FieldPlate& f : g_fields) if (f.ctlId == g_focusCtlId) {
+                        HPEN pen = CreatePen(PS_SOLID, 2, brand::kBlue);
+                        HGDIOBJ op = SelectObject(hdc, pen), ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                        RoundRect(hdc, f.r.left, f.r.top, f.r.right, f.r.bottom, S(10), S(10));
+                        SelectObject(hdc, op); SelectObject(hdc, ob);
+                        DeleteObject(pen);
+                    }
+                }
                 return 1;
             }
             HBRUSH bgBrush = CreateSolidBrush(brand::kBg);
@@ -1000,8 +1030,38 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 1;
         }
 
+        case WM_MEASUREITEM: {
+            auto* mis = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+            if (mis->CtlType == ODT_COMBOBOX) { mis->itemHeight = static_cast<UINT>(S(30)); return TRUE; }
+            return FALSE;
+        }
+
         case WM_DRAWITEM: {
             auto* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+            if (dis->CtlType == ODT_COMBOBOX) {
+                if (static_cast<int>(dis->itemID) < 0) return TRUE;
+                bool inField = (dis->itemState & ODS_COMBOBOXEDIT) != 0;
+                bool hot = !inField && (dis->itemState & ODS_SELECTED) != 0;
+                HBRUSH bg = CreateSolidBrush(hot ? RGB(11, 58, 77) : brand::kFieldBg);
+                FillRect(dis->hDC, &dis->rcItem, bg);
+                DeleteObject(bg);
+                wchar_t buf[160] = {};
+                SendMessageW(dis->hwndItem, CB_GETLBTEXT, dis->itemID, reinterpret_cast<LPARAM>(buf));
+                SelectObject(dis->hDC, g_hFont);
+                SetBkMode(dis->hDC, TRANSPARENT);
+                SetTextColor(dis->hDC, brand::kText1);
+                RECT tr = dis->rcItem; tr.left += S(10); tr.right -= S(6);
+                DrawTextW(dis->hDC, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                if (!inField && (dis->itemState & ODS_SELECTED) == 0 &&
+                    static_cast<int>(dis->itemID) == SendMessageW(dis->hwndItem, CB_GETCURSEL, 0, 0)) {
+                    HPEN pen = CreatePen(PS_SOLID, 2, brand::kBlue); // mark the current choice
+                    HGDIOBJ op = SelectObject(dis->hDC, pen);
+                    MoveToEx(dis->hDC, dis->rcItem.left + 2, dis->rcItem.top + S(6), nullptr);
+                    LineTo(dis->hDC, dis->rcItem.left + 2, dis->rcItem.bottom - S(6));
+                    SelectObject(dis->hDC, op); DeleteObject(pen);
+                }
+                return TRUE;
+            }
             if (dis->CtlType == ODT_BUTTON) {
                 drawOwnerButton(dis);
                 return TRUE;
@@ -1012,6 +1072,18 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_COMMAND: {
             int id = LOWORD(wParam);
             int code = HIWORD(wParam);
+            if (code == EN_SETFOCUS || code == EN_KILLFOCUS || code == CBN_SETFOCUS || code == CBN_KILLFOCUS) {
+                bool gain = (code == EN_SETFOCUS || code == CBN_SETFOCUS);
+                if (id == ID_EDIT_PASSWORD || id == ID_EDIT_PASSWORD2 || id == ID_EDIT_OUTDIR || id == ID_COMBO_STRATEGY) {
+                    int prev = g_focusCtlId;
+                    if (gain) g_focusCtlId = id; else if (g_focusCtlId == id) g_focusCtlId = 0;
+                    for (const FieldPlate& f : g_fields) if (f.ctlId == id || f.ctlId == prev) {
+                        RECT r = f.r; InflateRect(&r, 3, 3);
+                        RedrawWindow(hwnd, &r, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                    }
+                }
+                return 0;
+            }
             if (id == ID_COMBO_STRATEGY && code == CBN_SELCHANGE) { updateCredUI(); return 0; }
             if ((id == ID_RADIO_SAME || id == ID_RADIO_DIFF) && code == BN_CLICKED) {
                 g_radioDiff = (id == ID_RADIO_DIFF);
