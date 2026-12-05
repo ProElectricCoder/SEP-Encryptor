@@ -25,8 +25,8 @@ It implements the same scheme as the web app's `sep-crypto.js` (SEP1 container, 
 Every push is compiled by GitHub Actions on all supported platforms. Publishing a release is one command:
 
 ```
-git tag v1.0.0
-git push origin v1.0.0
+git tag v5
+git push origin v5
 ```
 
 The workflow then builds every target below, runs `sep selftest` on each, and attaches the results (plus `SHA256SUMS.txt`) to a new release on the [Releases page](https://github.com/ProElectricCoder/SEP-Encryptor/releases). Untagged builds are available as artifacts on the [Actions tab](https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml).

@@ -63,6 +63,8 @@ endif()
 
 if(MSVC)
     target_compile_options(sep PRIVATE /utf-8 /W4)
+    # app.rc already embeds resources/app.manifest; stop the linker adding a second one (CVT1100).
+    target_link_options(sep PRIVATE /MANIFEST:NO)
 elseif(WIN32)
     # -municode selects the wWinMain/wmain wide-character CRT entry point.
     # The three -static* flags fold the mingw runtime into sep.exe so nothing
