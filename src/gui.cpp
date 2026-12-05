@@ -207,6 +207,7 @@ HWND g_hList = nullptr, g_hCombo = nullptr, g_hRadioSame = nullptr, g_hRadioDiff
      g_hShellToggle = nullptr;
 HWND g_hBtnLoadKey = nullptr, g_hBtnGenKey = nullptr, g_hBtnEncrypt = nullptr, g_hBtnDecrypt = nullptr;
 HBITMAP g_hGradientBitmap = nullptr;
+bool g_radioDiff = false; // "Different password per layer" selected (radios are owner-drawn)
 HBRUSH g_hFieldBrush = nullptr;
 HFONT g_hFont = nullptr;
 
@@ -225,7 +226,7 @@ const wchar_t* kComboItems[] = {
 
 Strategy currentStrategy() {
     int sel = static_cast<int>(SendMessageW(g_hCombo, CB_GETCURSEL, 0, 0));
-    bool diff = SendMessageW(g_hRadioDiff, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    bool diff = g_radioDiff;
     switch (sel) {
         case 0: return Strategy::Both;
         case 1: return diff ? Strategy::BothPwdDiff : Strategy::BothPwdSame;
@@ -582,7 +583,57 @@ BtnStyle styleForCtlId(int id) {
     }
 }
 
+// Copies the window gradient behind a child control so owner-drawn controls look transparent.
+void paintParentBackground(HDC hdc, HWND ctrl, const RECT& rc) {
+    HWND parent = GetParent(ctrl);
+    if (g_hGradientBitmap) {
+        POINT pt{ 0, 0 };
+        MapWindowPoints(ctrl, parent, &pt, 1);
+        HDC memDC = CreateCompatibleDC(hdc);
+        HGDIOBJ old = SelectObject(memDC, g_hGradientBitmap);
+        BitBlt(hdc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, memDC, pt.x + rc.left, pt.y + rc.top, SRCCOPY);
+        SelectObject(memDC, old);
+        DeleteDC(memDC);
+    } else {
+        HBRUSH b = CreateSolidBrush(brand::kBg);
+        FillRect(hdc, &rc, b);
+        DeleteObject(b);
+    }
+}
+
+void drawOwnerRadio(DRAWITEMSTRUCT* dis) {
+    paintParentBackground(dis->hDC, dis->hwndItem, dis->rcItem);
+    bool checked = (dis->CtlID == ID_RADIO_DIFF) == g_radioDiff;
+    int d = S(16);
+    int cy = (dis->rcItem.top + dis->rcItem.bottom) / 2;
+    RECT circle{ dis->rcItem.left + S(2), cy - d / 2, dis->rcItem.left + S(2) + d, cy - d / 2 + d };
+    HBRUSH fillBrush = CreateSolidBrush(brand::kFieldBg);
+    HPEN pen = CreatePen(PS_SOLID, 1, checked ? brand::kBlue : brand::kText3);
+    HGDIOBJ ob = SelectObject(dis->hDC, fillBrush), op = SelectObject(dis->hDC, pen);
+    Ellipse(dis->hDC, circle.left, circle.top, circle.right, circle.bottom);
+    if (checked) {
+        HBRUSH dot = CreateSolidBrush(brand::kBlue);
+        SelectObject(dis->hDC, dot);
+        SelectObject(dis->hDC, GetStockObject(NULL_PEN));
+        int in = S(4);
+        Ellipse(dis->hDC, circle.left + in, circle.top + in, circle.right - in + 1, circle.bottom - in + 1);
+        SelectObject(dis->hDC, pen);
+        DeleteObject(dot);
+    }
+    SelectObject(dis->hDC, ob); SelectObject(dis->hDC, op);
+    DeleteObject(fillBrush); DeleteObject(pen);
+
+    wchar_t buf[128];
+    GetWindowTextW(dis->hwndItem, buf, 128);
+    SelectObject(dis->hDC, g_hFont);
+    SetBkMode(dis->hDC, TRANSPARENT);
+    SetTextColor(dis->hDC, brand::kText1);
+    RECT tr = dis->rcItem; tr.left = circle.right + S(8);
+    DrawTextW(dis->hDC, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+}
+
 void drawOwnerButton(DRAWITEMSTRUCT* dis) {
+    if (dis->CtlID == ID_RADIO_SAME || dis->CtlID == ID_RADIO_DIFF) { drawOwnerRadio(dis); return; }
     BtnStyle style = styleForCtlId(static_cast<int>(dis->CtlID));
     ButtonPaint p = paintFor(style);
     bool pressed = (dis->itemState & ODS_SELECTED) != 0;
@@ -653,7 +704,10 @@ void buildControls(HWND hwnd) {
 
     g_hList = mk(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_EDITLABELS | LVS_SHOWSELALWAYS,
                  16, 40, 808, 190, hwnd, ID_LISTVIEW);
-    ListView_SetExtendedListViewStyle(g_hList, LVS_EX_FULLROWSELECT);
+    ListView_SetExtendedListViewStyle(g_hList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    // Dark system theme for header/scrollbars/combo/edits (Windows 10 1809+; harmless if unsupported).
+    SetWindowTheme(g_hList, L"DarkMode_Explorer", nullptr);
+    if (HWND hdr = ListView_GetHeader(g_hList)) SetWindowTheme(hdr, L"DarkMode_ItemsView", nullptr);
     ListView_SetBkColor(g_hList, brand::kFieldBg);
     ListView_SetTextColor(g_hList, brand::kText1);
     ListView_SetTextBkColor(g_hList, brand::kFieldBg);
@@ -669,13 +723,13 @@ void buildControls(HWND hwnd) {
     mk(L"STATIC", L"Strategy", 0, 16, y, 200, 18, hwnd, ID_STATIC_LBL_STRATEGY);
     g_hCombo = mk(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL, 16, y + 20, 460, 200, hwnd, ID_COMBO_STRATEGY);
     for (auto* item : kComboItems) SendMessageW(g_hCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
+    SetWindowTheme(g_hCombo, L"DarkMode_CFD", nullptr);
     SendMessageW(g_hCombo, CB_SETCURSEL, 1, 0); // default: both_pwd, matches the web app
 
-    g_hRadioSame = mk(L"BUTTON", L"Same password for both layers", BS_AUTORADIOBUTTON | WS_GROUP,
+    g_hRadioSame = mk(L"BUTTON", L"Same password for both layers", BS_OWNERDRAW | WS_TABSTOP,
                        16, y + 50, 260, 20, hwnd, ID_RADIO_SAME);
-    g_hRadioDiff = mk(L"BUTTON", L"Different password per layer", BS_AUTORADIOBUTTON,
+    g_hRadioDiff = mk(L"BUTTON", L"Different password per layer", BS_OWNERDRAW | WS_TABSTOP,
                        284, y + 50, 260, 20, hwnd, ID_RADIO_DIFF);
-    SendMessageW(g_hRadioSame, BM_SETCHECK, BST_CHECKED, 0);
 
     y += 80;
     mk(L"STATIC", L"Key file (.sep)", 0, 16, y, 200, 18, hwnd, ID_STATIC_LBL_KEY);
@@ -737,6 +791,20 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
+        case WM_SIZE: {
+            if (wParam != SIZE_MINIMIZED && LOWORD(lParam) > 0 && HIWORD(lParam) > 0) {
+                HDC hdc = GetDC(hwnd);
+                HBITMAP nb = buildGradientBitmap(hdc, LOWORD(lParam), HIWORD(lParam));
+                ReleaseDC(hwnd, hdc);
+                if (nb) {
+                    if (g_hGradientBitmap) DeleteObject(g_hGradientBitmap);
+                    g_hGradientBitmap = nb;
+                    RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                }
+            }
+            return 0;
+        }
+
         case WM_ERASEBKGND: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
             RECT rc; GetClientRect(hwnd, &rc);
@@ -767,7 +835,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             int id = LOWORD(wParam);
             int code = HIWORD(wParam);
             if (id == ID_COMBO_STRATEGY && code == CBN_SELCHANGE) { updateCredUI(); return 0; }
-            if ((id == ID_RADIO_SAME || id == ID_RADIO_DIFF) && code == BN_CLICKED) { updateCredUI(); return 0; }
+            if ((id == ID_RADIO_SAME || id == ID_RADIO_DIFF) && code == BN_CLICKED) {
+                g_radioDiff = (id == ID_RADIO_DIFF);
+                InvalidateRect(g_hRadioSame, nullptr, FALSE);
+                InvalidateRect(g_hRadioDiff, nullptr, FALSE);
+                updateCredUI(); return 0;
+            }
 
             if (id == ID_BTN_ADD_FILES && code == BN_CLICKED) {
                 auto paths = showOpenDialog(hwnd, true, false);
@@ -1009,14 +1082,26 @@ int run(HINSTANCE hInstance, int nCmdShow, const std::vector<std::string>& initi
     wc.hIconSm = LoadIconW(hInstance, MAKEINTRESOURCEW(1));
     RegisterClassExW(&wc);
 
-    RECT r{ 0, 0, 856, 640 };
-    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX & ~WS_THICKFRAME, FALSE);
+    const DWORD winStyle = (WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX & ~WS_THICKFRAME);
+    UINT sysDpi = GetDpiForSystem();
+    RECT r{ 0, 0, MulDiv(856, static_cast<int>(sysDpi), 96), MulDiv(640, static_cast<int>(sysDpi), 96) };
+    AdjustWindowRectExForDpi(&r, winStyle, FALSE, WS_EX_ACCEPTFILES, sysDpi);
     HWND hwnd = CreateWindowExW(WS_EX_ACCEPTFILES,
                                  kWindowClassName, L"SEP Encryptor",
-                                 (WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX & ~WS_THICKFRAME) | WS_VISIBLE,
+                                 winStyle | WS_VISIBLE,
                                  CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
                                  nullptr, nullptr, hInstance, nullptr);
     if (!hwnd) { if (hMutex) CloseHandle(hMutex); return 1; }
+
+    // Controls were laid out at this window's real DPI (which can differ from the
+    // system DPI on multi-monitor setups), so size the window to match them.
+    {
+        UINT dpi = GetDpiForWindow(hwnd);
+        RECT want{ 0, 0, MulDiv(856, static_cast<int>(dpi), 96), MulDiv(640, static_cast<int>(dpi), 96) };
+        AdjustWindowRectExForDpi(&want, winStyle, FALSE, WS_EX_ACCEPTFILES, dpi);
+        SetWindowPos(hwnd, nullptr, 0, 0, want.right - want.left, want.bottom - want.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 
     if (intent == ShellIntent::LoadKey) {
         for (auto& p : initialPaths) loadKeyFromFile(utf8ToWide(p));
