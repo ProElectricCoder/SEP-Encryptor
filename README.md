@@ -29,7 +29,7 @@ git tag v5
 git push origin v5
 ```
 
-The workflow then builds every target below, runs `sep selftest` on each, and attaches the results (plus `SHA256SUMS.txt`) to a new release on the [Releases page](https://github.com/ProElectricCoder/SEP-Encryptor/releases). Untagged builds are available as artifacts on the [Actions tab](https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml).
+The workflow then builds every target below, runs `sep selftest` on each, and attaches the results (plus `SHA256SUMS.txt`) to a new release on the [Releases page](https://github.com/ProElectricCoder/SEP-Encryptor/releases). Every push to `main` also refreshes a rolling **nightly** pre-release with all the files, so there is always a download without tagging anything. Build artifacts are also on the [Actions tab](https://github.com/ProElectricCoder/SEP-Encryptor/actions/workflows/build.yml).
 
 | Platform | File | Contents |
 |---|---|---|
