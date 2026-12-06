@@ -58,6 +58,39 @@ jobs:
           & "$PWD\build\ci-release\sep.com" selftest
           if ($LASTEXITCODE -ne 0) { throw "sep selftest failed (exit $LASTEXITCODE)" }
 
+      # Signs sep.exe and sep.com as "ProElectricCoder". With the SIGN_PFX_BASE64 / SIGN_PFX_PASSWORD
+      # repository secrets it uses that (stable) certificate; otherwise it creates a self-signed one for
+      # this run. Self-signed means Windows shows the publisher but does NOT treat it as trusted, so
+      # SmartScreen can still warn. Run scripts/make-signing-cert.ps1 once to get a stable certificate.
+      - name: Sign (Windows, self-signed)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          if ($env:SIGN_PFX_BASE64) {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+            $pw = $env:SIGN_PFX_PASSWORD
+            Write-Host "Using the certificate from repository secrets"
+          } else {
+            $pw = [Guid]::NewGuid().ToString()
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=ProElectricCoder" -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(3) -CertStoreLocation Cert:\CurrentUser\My
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
+            Write-Host "Created a one-off self-signed certificate for this run"
+          }
+          foreach ($f in "build\ci-release\sep.exe", "build\ci-release\sep.com") {
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $pw /tr http://timestamp.digicert.com /td SHA256 /d "SEP Encryptor" $f
+            if ($LASTEXITCODE -ne 0) { throw "signing $f failed" }
+            $sig = Get-AuthenticodeSignature $f
+            Write-Host "$f -> $($sig.SignerCertificate.Subject) [$($sig.Status)]"
+            if (-not $sig.SignerCertificate) { throw "$f has no signature" }
+          }
+          Remove-Item $pfx -Force
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

@@ -43,6 +43,8 @@ The Explorer right-click menu, PATH setup and file-type registration are Windows
 
 **Linux:** extract, then `./install.sh` puts `sep` and `sep-gui` in `~/.local/bin` and adds an app-menu entry. **macOS:** drag `SEP Encryptor.app` to Applications. It is ad-hoc signed, not notarized, so the first launch needs right-click, Open (or `xattr -dr com.apple.quarantine "SEP Encryptor.app"`).
 
+**Signing:** the Windows files are signed as "ProElectricCoder" with a self-signed certificate. That puts the publisher name in the file's properties and the prompts, but Windows does not trust a self-signed certificate, so SmartScreen can still warn on a new download (More info, then Run anyway). Use `SHA256SUMS.txt` to check a download. For one stable signing identity across releases, run `scripts/make-signing-cert.ps1` once and add its two values as the `SIGN_PFX_BASE64` and `SIGN_PFX_PASSWORD` repository secrets; without them each build signs with a fresh one-off certificate.
+
 On Windows, extract the zip anywhere and double-click `sep.exe`. The first launch copies both files to `%LOCALAPPDATA%\Programs\SEP` (so the command is always `sep`, whatever the download was called) and sets up PATH, the right-click menu and file types for your account (see [Automatic setup](#automatic-setup-path-right-click-menu-file-types)).
 
 ## What the CI does
