@@ -20,7 +20,8 @@ find_package(ZLIB REQUIRED)
 
 set(CORE_SOURCES
     src/sep_crypto.cpp   # SEP1/XOR/gzip/PBKDF2/AES-GCM - byte-compatible port of sep-crypto.js
-    src/strategy.cpp     # the 5 strategy dropdown options, shared by CLI and GUI
+    src/sep2.cpp         # SEP2: strong format (ChaCha20-Poly1305 / HMAC-CTR / AES-256-GCM, PBKDF2, chunked AEAD)
+    src/strategy.cpp     # the strategy dropdown options, shared by CLI and GUI
     src/fileops.cpp      # UTF-8-safe file I/O + recursive directory walking
     src/selftest.cpp     # runtime check against embedded known-answer vectors
 )

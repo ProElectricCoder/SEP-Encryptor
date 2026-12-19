@@ -2,6 +2,8 @@
 #include "sep_crypto.h"
 #include "strategy.h"
 #include "selftest_vectors.h"
+#include "selftest_vectors_sep2.h"
+#include "sep2.h"
 #include <cstring>
 
 namespace sep {
@@ -103,6 +105,77 @@ SelfTestReport runSelfTest() {
                 dataOk ? (extOk ? "" : "ext mismatch") : "data mismatch");
         } catch (const std::exception& e) {
             add(r, std::string("fresh round trip [") + tc.label + "]", false, e.what());
+        }
+    }
+
+    // ---- SEP2: known-answer vectors made by reference/sep2-crypto.js ------------------
+    {
+        namespace w = sep::selftest_vectors_sep2;
+        struct V2 { const char* label; Sep2Credentials c; const unsigned char* ct; size_t ctLen;
+                    const unsigned char* pt; size_t ptLen; const char* ext; Sep2Suite suite; };
+        V2 vs[] = {
+            { "chacha_pw_multichunk", { w::PASSWORD_UNICODE, {} }, w::chacha_pw_multichunk_cipher, w::chacha_pw_multichunk_cipher_len,
+              w::chacha_pw_multichunk_plain, w::chacha_pw_multichunk_plain_len, w::chacha_pw_multichunk_ext, Sep2Suite::ChaCha20Poly1305 },
+            { "hmac_pw_key_exact_chunk", { w::PASSWORD_ASCII, rawKey }, w::hmac_pw_key_exact_chunk_cipher, w::hmac_pw_key_exact_chunk_cipher_len,
+              w::hmac_pw_key_exact_chunk_plain, w::hmac_pw_key_exact_chunk_plain_len, w::hmac_pw_key_exact_chunk_ext, Sep2Suite::HmacCtr },
+            { "aes_key_only", { "", rawKey }, w::aes_key_only_cipher, w::aes_key_only_cipher_len,
+              w::aes_key_only_plain, w::aes_key_only_plain_len, w::aes_key_only_ext, Sep2Suite::Aes256Gcm },
+            { "chacha_empty", { w::PASSWORD_ASCII, {} }, w::chacha_empty_cipher, w::chacha_empty_cipher_len,
+              w::chacha_empty_plain, 0, w::chacha_empty_ext, Sep2Suite::ChaCha20Poly1305 },
+        };
+        for (auto& t : vs) {
+            try {
+                Sep2Result res = decryptSep2(arr(t.ct, t.ctLen), t.c);
+                const bool ok = eq(res.data, arr(t.pt, t.ptLen)) && res.ext == t.ext && res.suite == t.suite;
+                add(r, std::string("sep2 vector[") + t.label + "]: decrypts to expected plaintext", ok);
+            } catch (const std::exception& e) {
+                add(r, std::string("sep2 vector[") + t.label + "]: decrypts without throwing", false, e.what());
+            }
+        }
+        // a tampered vector and a wrong password must both be rejected
+        auto expectReject = [&](const char* name, const Bytes& ct, const Sep2Credentials& c) {
+            bool rejected = false;
+            try { decryptSep2(ct, c); } catch (const SepError&) { rejected = true; }
+            add(r, name, rejected);
+        };
+        Bytes base = arr(w::chacha_pw_multichunk_cipher, w::chacha_pw_multichunk_cipher_len);
+        Bytes flipped = base; flipped[flipped.size() / 2] ^= 1;
+        Bytes flippedHdr = base; flippedHdr[12] ^= 1; // salt byte: header is authenticated
+        Bytes truncated(base.begin(), base.end() - 20);
+        expectReject("sep2: wrong password rejected", base, { "not the password", {} });
+        expectReject("sep2: modified ciphertext rejected", flipped, { w::PASSWORD_UNICODE, {} });
+        expectReject("sep2: modified header rejected", flippedHdr, { w::PASSWORD_UNICODE, {} });
+        expectReject("sep2: truncated file rejected", truncated, { w::PASSWORD_UNICODE, {} });
+    }
+
+    // ---- SEP2: fresh round trip for every suite on THIS build -------------------------
+    {
+        Bytes big(200000);
+        for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<uint8_t>((i * 31 + (i >> 8)) & 0xFF);
+        Sep2Suite suites[] = { Sep2Suite::ChaCha20Poly1305, Sep2Suite::HmacCtr, Sep2Suite::Aes256Gcm };
+        for (Sep2Suite su : suites) {
+            for (int mode = 0; mode < 3; ++mode) {
+                Sep2Credentials c{ mode != 1 ? "round trip \xc3\xa9" : "", mode != 0 ? rawKey : Bytes{} };
+                Sep2Options o; o.suite = su; o.iterations = 5000; o.chunkLog2 = 12;
+                const std::string label = std::string("sep2 fresh round trip [") + sep2SuiteId(su) +
+                                          (mode == 0 ? ", password" : mode == 1 ? ", key file" : ", password+key") + "]";
+                try {
+                    Bytes enc = encryptSep2(big, ".dat", c, o);
+                    Sep2Result dec = decryptSep2(enc, c);
+                    add(r, label, eq(dec.data, big) && dec.ext == ".dat" && dec.suite == su);
+                } catch (const std::exception& e) {
+                    add(r, label, false, e.what());
+                }
+            }
+        }
+        // default parameters (600k PBKDF2 iterations) once
+        try {
+            Sep2Credentials c{ "default params", {} };
+            Bytes small = arr(v::sep_pwd_plain, v::sep_pwd_plain_len);
+            Bytes enc = encryptSep2(small, ".t", c);
+            add(r, "sep2 fresh round trip [default parameters]", eq(decryptSep2(enc, c).data, small));
+        } catch (const std::exception& e) {
+            add(r, "sep2 fresh round trip [default parameters]", false, e.what());
         }
     }
 

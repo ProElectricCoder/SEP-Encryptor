@@ -4,6 +4,7 @@
 // 5 strategy dropdown options actually do".
 #pragma once
 #include "sep_crypto.h"
+#include "sep2.h"
 #include <optional>
 #include <string>
 
@@ -16,6 +17,7 @@ enum class Strategy {
     SepKey,      // "sep_key"       SEP Only (Key File)
     SepPwd,      // "sep_pwd"       SEP Only (Password)
     AesPwd,      // "aes_pwd"       AES-256-GCM Only (Password)
+    Sep2,        // "sep2"          SEP2 strong format (password and/or key file, selectable suite)
 };
 
 // Short machine id, e.g. for --strategy on the CLI. "both_pwd" covers both
@@ -33,6 +35,7 @@ struct Credentials {
     std::string password;  // primary / SEP-layer password
     std::string password2; // AES-layer password, BothPwdDiff only
     Bytes keyBytes;        // raw REQUIRED_KEY_LENGTH bytes, Both / SepKey only
+    Sep2Suite sep2Suite = Sep2Suite::ChaCha20Poly1305; // Sep2 only
 };
 
 // base64(keyBytes) - equivalent to the web app's `btoa(ks)`.

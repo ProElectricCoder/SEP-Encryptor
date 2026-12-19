@@ -26,6 +26,7 @@ struct Options {
     std::string keyFile;
     std::string strategyId;
     std::string outDir;
+    std::string suite;
     bool yes = false;
     bool replace = false;
     bool help = false;
@@ -44,6 +45,7 @@ Options parseOptions(const std::vector<std::string>& args, size_t startIdx) {
         else if (a == "-k" || a == "--key") o.keyFile = next();
         else if (a == "-s" || a == "--strategy") o.strategyId = next();
         else if (a == "-o" || a == "--out") o.outDir = next();
+        else if (a == "--suite") o.suite = next();
         else if (a == "-y" || a == "--yes") o.yes = true;
         else if (a == "--replace" || a == "--in-place") o.replace = true;
         else if (a == "-h" || a == "--help") o.help = true;
@@ -53,7 +55,7 @@ Options parseOptions(const std::vector<std::string>& args, size_t startIdx) {
     return o;
 }
 
-Strategy resolveStrategy(const Options& o) {
+Strategy resolveStrategy(const Options& o, bool isDecrypt) {
     const bool hasKeyFlag = !o.keyFile.empty();
     const bool hasPwd = !o.password.empty();
     const bool hasPwd2 = !o.password2.empty();
@@ -61,9 +63,12 @@ Strategy resolveStrategy(const Options& o) {
     if (!o.strategyId.empty()) {
         auto s = strategyFromId(o.strategyId, hasPwd2);
         if (!s) throw SepError("Unknown --strategy '" + o.strategyId +
-                                "'. Use one of: both, both_pwd, sep_key, sep_pwd, aes_pwd");
+                                "'. Use one of: sep2, both, both_pwd, sep_key, sep_pwd, aes_pwd");
         return *s;
     }
+    // Decrypting: SEP2 files are detected by their header, so the legacy guess below is only
+    // used for old files. Encrypting: SEP2 is the default (the legacy modes need -s).
+    if (!isDecrypt) return Strategy::Sep2;
     if (hasKeyFlag && hasPwd) return Strategy::Both;
     if (hasKeyFlag) return Strategy::SepKey;
     if (hasPwd2) return Strategy::BothPwdDiff;
@@ -74,6 +79,29 @@ Credentials gatherCredentials(Strategy s, const Options& o, bool isEncrypt) {
     Credentials c;
     c.password = o.password;
     c.password2 = o.password2;
+
+    if (!o.suite.empty()) {
+        if (s != Strategy::Sep2) throw SepError("--suite only applies to the sep2 strategy.");
+        if (!sep2SuiteFromId(o.suite, c.sep2Suite))
+            throw SepError("Unknown --suite '" + o.suite + "'. Use one of: chacha, hmac, aes");
+    }
+
+    if (s == Strategy::Sep2) {
+        if (!o.keyFile.empty()) c.keyBytes = decodeKeyFile(fs::readWholeFile(o.keyFile));
+        if (c.password.empty() && c.keyBytes.empty()) {
+            if (!platform::stdinIsInteractiveConsole())
+                throw SepError("Password or key file required. Pass --password / --key, or run interactively.");
+            if (isEncrypt) {
+                std::string p1 = platform::promptPassword("Password: ");
+                std::string p2 = platform::promptPassword("Confirm password: ");
+                if (p1 != p2) throw SepError("Passwords do not match.");
+                c.password = p1;
+            } else {
+                c.password = platform::promptPassword("Password: ");
+            }
+        }
+        return c;
+    }
 
     if (strategyNeedsKey(s)) {
         if (o.keyFile.empty())
@@ -123,7 +151,7 @@ void processOneFile(const std::string& srcFile, const std::string& targetDir, bo
         std::string outFull;
         if (isDecrypt) {
             DecryptResult res = decryptWithStrategy(s, data, c);
-            std::string outName = decryptedFileName(s, fname, res.ext);
+            std::string outName = decryptedFileName(isSep2(data) ? Strategy::Sep2 : s, fname, res.ext);
             outFull = fs::uniqueOutputPath(fs::joinPath(targetDir, outName));
             fs::writeWholeFile(outFull, res.data);
         } else {
@@ -187,7 +215,7 @@ int runFileCommand(const Options& o, bool isDecrypt, bool strictDirsOnly) {
         }
     }
 
-    Strategy s = resolveStrategy(o);
+    Strategy s = resolveStrategy(o, isDecrypt);
     Credentials c = gatherCredentials(s, o, /*isEncrypt=*/!isDecrypt);
 
     size_t dirCount = 0, fileCount = 0;
@@ -276,8 +304,10 @@ void printUsage() {
         "  -p,  --password <pwd>     Password (prompted interactively if omitted)\n"
         "  -p2, --password2 <pwd>    Second/AES-layer password (double layer, different mode)\n"
         "  -k,  --key <file.sep>     Key file (SEP-only-key or double-layer-with-key strategies)\n"
-        "  -s,  --strategy <id>      both | both_pwd | sep_key | sep_pwd | aes_pwd\n"
-        "                             (default: both_pwd, i.e. double layer, password only)\n"
+        "  -s,  --strategy <id>      sep2 | both | both_pwd | sep_key | sep_pwd | aes_pwd\n"
+        "                             (default when encrypting: sep2, the strong format;\n"
+        "                              the others are the legacy SEP1 modes. Decrypt detects SEP2 itself.)\n"
+        "       --suite <id>         sep2 cipher: chacha (default) | hmac | aes\n"
         "  -o,  --out <dir>          Output folder (default: alongside the source)\n"
         "       --replace            Write output into the source folder/alongside the source file\n"
         "  -y,  --yes                Don't ask for confirmation before batch operations\n"
@@ -286,7 +316,9 @@ void printUsage() {
         "  sep encrypt file.txt\n"
         "  sep encryptdir MyFolder -o C:\\Backups\\MyFolder.enc\n"
         "  sep decrypt file.enc -p mypassword\n"
-        "  sep encrypt a.txt b.txt -s sep_key -k key.sep\n";
+        "  sep encrypt a.txt b.txt -k key.sep            (SEP2, key file only)\n"
+        "  sep encrypt a.txt -p pwd -k key.sep --suite aes   (SEP2, password + key file, AES-256-GCM)\n"
+        "  sep encrypt a.txt -s sep_key -k key.sep       (legacy SEP1 mode)\n";
 }
 
 int run(const std::vector<std::string>& argv) {
