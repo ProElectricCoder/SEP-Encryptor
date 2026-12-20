@@ -285,7 +285,7 @@ void drawDecor(HDC memDC, int w, int h) {
         HGDIOBJ of = SelectObject(memDC, g_hFont);
         SetTextColor(memDC, brand::kText3);
         RECT sr{ S(71), S(38), w - S(20), S(58) };
-        DrawTextW(memDC, L"SEP1 + AES-256-GCM  |  compatible with the web app", -1, &sr, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        DrawTextW(memDC, L"SEP2 + SEP1  |  compatible with the web app", -1, &sr, DT_LEFT | DT_TOP | DT_SINGLELINE);
         SelectObject(memDC, of);
     }
 }
@@ -299,11 +299,15 @@ const wchar_t* kComboItems[] = {
     L"SEP Only (Key File)",
     L"SEP Only (Password)",
     L"AES-256-GCM Only (Password)",
+    L"SEP2 Strong: ChaCha20-Poly1305",
+    L"SEP2 Strong: HMAC-SHA256 CTR",
+    L"SEP2 Strong: AES-256-GCM",
 };
 
 Strategy currentStrategy() {
     int sel = static_cast<int>(SendMessageW(g_hCombo, CB_GETCURSEL, 0, 0));
     bool diff = g_radioDiff;
+    if (guiIndexIsSep2(sel)) return Strategy::Sep2;
     switch (sel) {
         case 0: return Strategy::Both;
         case 1: return diff ? Strategy::BothPwdDiff : Strategy::BothPwdSame;
@@ -444,7 +448,7 @@ void loadKeyFromFile(const std::wstring& path) {
         // Make sure a key-capable strategy is selected so the loaded key is
         // immediately usable rather than silently sitting unused.
         int sel = static_cast<int>(SendMessageW(g_hCombo, CB_GETCURSEL, 0, 0));
-        if (sel != 0 && sel != 2) SendMessageW(g_hCombo, CB_SETCURSEL, 2, 0); // "SEP Only (Key File)"
+        if (sel != 0 && sel != 2 && !guiIndexIsSep2(sel)) SendMessageW(g_hCombo, CB_SETCURSEL, kGuiSep2FirstIndex, 0); // SEP2 Strong accepts a key file
         updateCredUI();
         showStatus(L"Loaded key from " + fileNameOnlyW(path), false);
     } catch (const std::exception& e) {
@@ -565,7 +569,7 @@ unsigned __stdcall workerThreadProc(void* rawParam) {
             if (job->isDecrypt) {
                 DecryptResult res = decryptWithStrategy(job->strategy, data, job->creds);
                 std::string fname = wideToUtf8(f.baseName + f.ext);
-                std::string outName = decryptedFileName(job->strategy, fname, res.ext);
+                std::string outName = decryptedFileName(res.version == 2 ? Strategy::Sep2 : job->strategy, fname, res.ext);
                 outFull = sep::fs::uniqueOutputPath(sep::fs::joinPath(wideToUtf8(targetDir), outName));
                 sep::fs::writeWholeFile(outFull, res.data);
             } else {
@@ -594,6 +598,7 @@ void startJob(bool isDecrypt) {
     c.password = wideToUtf8(getWindowText(g_hPwd));
     c.password2 = wideToUtf8(getWindowText(g_hPwd2));
     c.keyBytes = g_keyBytes;
+    c.sep2Suite = guiSep2SuiteForIndex(static_cast<int>(SendMessageW(g_hCombo, CB_GETCURSEL, 0, 0)));
     try {
         validateCredentials(s, c);
     } catch (const std::exception& e) {
@@ -809,7 +814,7 @@ void buildControls(HWND hwnd) {
     g_hCombo = mk(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP, 16, y + 20, 460, 200, hwnd, ID_COMBO_STRATEGY);
     for (auto* item : kComboItems) SendMessageW(g_hCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
     SetWindowTheme(g_hCombo, L"DarkMode_CFD", nullptr);
-    SendMessageW(g_hCombo, CB_SETCURSEL, 1, 0);
+    SendMessageW(g_hCombo, CB_SETCURSEL, kGuiSep2FirstIndex, 0);
     SendMessageW(g_hCombo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), S(24)); // selection-field height // default: both_pwd, matches the web app
 
     g_hRadioSame = mk(L"BUTTON", L"Same password for both layers", BS_OWNERDRAW | WS_TABSTOP,

@@ -32,11 +32,15 @@ const char* kItems[] = {
     "SEP Only (Key File)",
     "SEP Only (Password)",
     "AES-256-GCM Only (Password)",
+    "SEP2 Strong: ChaCha20-Poly1305",
+    "SEP2 Strong: HMAC-SHA256 CTR",
+    "SEP2 Strong: AES-256-GCM",
 };
 
 Strategy currentStrategy() {
     int sel = gtk_combo_box_get_active(GTK_COMBO_BOX(A.combo));
     bool diff = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(A.radio_diff));
+    if (guiIndexIsSep2(sel)) return Strategy::Sep2;
     switch (sel) {
         case 0: return Strategy::Both;
         case 1: return diff ? Strategy::BothPwdDiff : Strategy::BothPwdSame;
@@ -185,7 +189,8 @@ void startJob(bool decrypt) {
     Credentials c;
     c.password = gtk_entry_get_text(GTK_ENTRY(A.pwd));
     c.password2 = gtk_entry_get_text(GTK_ENTRY(A.pwd2));
-    if (strategyNeedsKey(s)) c.keyBytes = A.key;
+    c.keyBytes = A.key; // always passed: SEP2 files are detected on decrypt whatever is selected
+    c.sep2Suite = guiSep2SuiteForIndex(gtk_combo_box_get_active(GTK_COMBO_BOX(A.combo)));
     try { validateCredentials(s, c); } catch (const std::exception& e) { setStatus(e.what(), true); return; }
     std::string out = gtk_entry_get_text(GTK_ENTRY(A.out_entry));
     auto files = A.files;
@@ -345,7 +350,7 @@ void activate(GtkApplication* app, gpointer) {
     gtk_box_pack_start(GTK_BOX(body), lbl("Strategy", "field-label"), FALSE, FALSE, 0);
     A.combo = gtk_combo_box_text_new();
     for (auto* it : kItems) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(A.combo), it);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(A.combo), 1);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(A.combo), kGuiSep2FirstIndex);
     g_signal_connect(A.combo, "changed", G_CALLBACK(onCombo), nullptr);
     gtk_box_pack_start(GTK_BOX(body), A.combo, FALSE, FALSE, 0);
 

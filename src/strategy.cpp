@@ -43,7 +43,7 @@ std::optional<Strategy> strategyFromId(const std::string& idIn, bool hasPassword
     return std::nullopt;
 }
 
-bool strategyNeedsKey(Strategy s) { return s == Strategy::Both || s == Strategy::SepKey; }
+bool strategyNeedsKey(Strategy s) { return s == Strategy::Both || s == Strategy::SepKey || s == Strategy::Sep2; }
 bool strategyNeedsPassword(Strategy s) { return s != Strategy::SepKey; }
 bool strategyNeedsPassword2(Strategy s) { return s == Strategy::BothPwdDiff; }
 bool strategyEmbedsExtension(Strategy s) { return s != Strategy::AesPwd; }
@@ -74,6 +74,8 @@ void validateCredentials(Strategy s, const Credentials& c) {
             break;
         case Strategy::Sep2:
             if (!hasPwd && !hasKey) throw SepError("Password or key file required");
+            if (hasKey && static_cast<int>(c.keyBytes.size()) != REQUIRED_KEY_LENGTH)
+                throw SepError("Invalid key file (must be 1024 bytes)");
             break;
     }
 }

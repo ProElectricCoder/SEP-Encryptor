@@ -43,7 +43,7 @@ JobResult runJob(const std::vector<std::string>& files, bool decrypt, Strategy s
             std::string out;
             if (decrypt) {
                 DecryptResult res = decryptWithStrategy(s, data, c);
-                out = fs::uniqueOutputPath(fs::joinPath(dir, decryptedFileName(s, fname, res.ext)));
+                out = fs::uniqueOutputPath(fs::joinPath(dir, decryptedFileName(res.version == 2 ? Strategy::Sep2 : s, fname, res.ext)));
                 fs::writeWholeFile(out, res.data);
             } else {
                 auto p = parseFileName(fname);

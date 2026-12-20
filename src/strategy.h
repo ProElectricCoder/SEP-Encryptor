@@ -66,4 +66,16 @@ std::string encryptedFileName(Strategy s, const std::string& base, const std::st
 // `encFileNameNoDir` is the *.enc filename (just the final path component).
 std::string decryptedFileName(Strategy s, const std::string& encFileNameNoDir, const std::string& recoveredExt);
 
+// GUI dropdown layout shared by the Win32, GTK and Cocoa front-ends:
+// entries 0-4 are the legacy SEP1 strategies, 5-7 are SEP2 with the cipher in the name.
+constexpr int kGuiSep2FirstIndex = 5;
+inline bool guiIndexIsSep2(int sel) { return sel >= kGuiSep2FirstIndex; }
+inline Sep2Suite guiSep2SuiteForIndex(int sel) {
+    switch (sel) {
+        case kGuiSep2FirstIndex + 1: return Sep2Suite::HmacCtr;
+        case kGuiSep2FirstIndex + 2: return Sep2Suite::Aes256Gcm;
+        default: return Sep2Suite::ChaCha20Poly1305;
+    }
+}
+
 } // namespace sep

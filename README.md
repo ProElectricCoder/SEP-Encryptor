@@ -37,7 +37,7 @@ sep decrypt file.enc                              SEP2 files are detected automa
 sep encrypt file.txt -s both_pwd                  legacy SEP1 mode, only if you need web-app compatibility
 ```
 
-The format is specified in [docs/SEP2.md](docs/SEP2.md). The JS reference is `reference/sep2-crypto.js`; `node reference/sep2-test.mjs` runs its tests (RFC 8439 vector, comparison against OpenSSL, tamper tests), and `node reference/verify_cpp_sep2.mjs` cross-checks the built CLI against it in both directions. SEP1 files still decrypt. The GUIs can decrypt SEP2 (choose the option matching how it was encrypted); SEP2 encryption options in the GUIs are not added yet.
+The format is specified in [docs/SEP2.md](docs/SEP2.md). The JS reference is `reference/sep2-crypto.js`; `node reference/sep2-test.mjs` runs its tests (RFC 8439 vector, comparison against OpenSSL, tamper tests), and `node reference/verify_cpp_sep2.mjs` cross-checks the built CLI against it in both directions. SEP1 files still decrypt. The Windows, Linux and macOS apps offer SEP2 in their strategy dropdown ("SEP2 Strong: ChaCha20-Poly1305 / HMAC-SHA256 CTR / AES-256-GCM", the default) and open SEP2 files whatever is selected.
 
 ## Download
 
