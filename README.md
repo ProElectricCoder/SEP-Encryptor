@@ -18,7 +18,26 @@ sep encrypt file.txt
 sep encryptdir MyFolder
 ```
 
-It implements the same scheme as the web app's `sep-crypto.js` (SEP1 container, XOR stream cipher, optional AES-256-GCM second layer). C++17, Win32, no installer, no admin rights.
+It implements the same scheme as the web app's `sep-crypto.js` (SEP1 container, XOR stream cipher, optional AES-256-GCM second layer), plus **SEP2**, the strong format (see below). C++17, Win32, no installer, no admin rights.
+
+## SEP2: the strong format
+
+SEP1's XOR layer used the password itself, repeated, as the key, so any known plaintext reveals it. **SEP2 is now the default when encrypting.** It keeps SEP's idea of a keyed stream cipher but uses real primitives:
+
+- three selectable suites sharing one container: **ChaCha20-Poly1305** (default), **HMAC-SHA256 CTR + HMAC** (an XOR stream cipher with a real PRF keystream), and **AES-256-GCM**;
+- PBKDF2-HMAC-SHA256 (600000 iterations) with a fresh random salt and nonce for every file;
+- password, key file, or both;
+- everything authenticated, header included, in chunks: tampering, truncation and reordering are rejected before any output.
+
+```
+sep encrypt file.txt                              SEP2, ChaCha20-Poly1305, password prompt
+sep encrypt file.txt -k key.sep                   SEP2, key file only
+sep encrypt file.txt -p pwd -k key.sep --suite aes    SEP2, password + key file, AES-256-GCM
+sep decrypt file.enc                              SEP2 files are detected automatically
+sep encrypt file.txt -s both_pwd                  legacy SEP1 mode, only if you need web-app compatibility
+```
+
+The format is specified in [docs/SEP2.md](docs/SEP2.md). The JS reference is `reference/sep2-crypto.js`; `node reference/sep2-test.mjs` runs its tests (RFC 8439 vector, comparison against OpenSSL, tamper tests), and `node reference/verify_cpp_sep2.mjs` cross-checks the built CLI against it in both directions. SEP1 files still decrypt. The Windows, Linux and macOS apps offer SEP2 in their strategy dropdown ("SEP2 Strong: ChaCha20-Poly1305 / HMAC-SHA256 CTR / AES-256-GCM", the default) and open SEP2 files whatever is selected.
 
 ## Download
 
@@ -191,6 +210,7 @@ reference/ + vectors/        the real sep-crypto.js and the scripts that generat
 resources/                       icon (app.ico built from app_source.svg, the web app's favicon), manifest (ComCtl32 v6, Per-Monitor-V2 DPI, asInvoker), version info
 src/
   sep_crypto.h/.cpp                the port of sep-crypto.js - SEP1, XOR, gzip, PBKDF2, AES-256-GCM
+  sep2.h/.cpp                      SEP2 strong format (ChaCha20-Poly1305 / HMAC-CTR / AES-256-GCM)
   strategy.h/.cpp                    the 5 strategy-dropdown options, shared by CLI and GUI
   fileops.h/.cpp                     UTF-8-safe file I/O + recursive directory listing
   selftest.h/.cpp + selftest_vectors.h   embedded known-answer tests (see above)

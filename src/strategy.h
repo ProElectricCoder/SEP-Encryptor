@@ -4,6 +4,7 @@
 // 5 strategy dropdown options actually do".
 #pragma once
 #include "sep_crypto.h"
+#include "sep2.h"
 #include <optional>
 #include <string>
 
@@ -16,6 +17,7 @@ enum class Strategy {
     SepKey,      // "sep_key"       SEP Only (Key File)
     SepPwd,      // "sep_pwd"       SEP Only (Password)
     AesPwd,      // "aes_pwd"       AES-256-GCM Only (Password)
+    Sep2,        // "sep2"          SEP2 strong format (password and/or key file, selectable suite)
 };
 
 // Short machine id, e.g. for --strategy on the CLI. "both_pwd" covers both
@@ -33,6 +35,7 @@ struct Credentials {
     std::string password;  // primary / SEP-layer password
     std::string password2; // AES-layer password, BothPwdDiff only
     Bytes keyBytes;        // raw REQUIRED_KEY_LENGTH bytes, Both / SepKey only
+    Sep2Suite sep2Suite = Sep2Suite::ChaCha20Poly1305; // Sep2 only
 };
 
 // base64(keyBytes) - equivalent to the web app's `btoa(ks)`.
@@ -62,5 +65,17 @@ std::string encryptedFileName(Strategy s, const std::string& base, const std::st
 // matches: base = filename.replace(/\.enc$/i,''); if (strategy!=='aes_pwd') base += recoveredExt;
 // `encFileNameNoDir` is the *.enc filename (just the final path component).
 std::string decryptedFileName(Strategy s, const std::string& encFileNameNoDir, const std::string& recoveredExt);
+
+// GUI dropdown layout shared by the Win32, GTK and Cocoa front-ends:
+// entries 0-4 are the legacy SEP1 strategies, 5-7 are SEP2 with the cipher in the name.
+constexpr int kGuiSep2FirstIndex = 5;
+inline bool guiIndexIsSep2(int sel) { return sel >= kGuiSep2FirstIndex; }
+inline Sep2Suite guiSep2SuiteForIndex(int sel) {
+    switch (sel) {
+        case kGuiSep2FirstIndex + 1: return Sep2Suite::HmacCtr;
+        case kGuiSep2FirstIndex + 2: return Sep2Suite::Aes256Gcm;
+        default: return Sep2Suite::ChaCha20Poly1305;
+    }
+}
 
 } // namespace sep

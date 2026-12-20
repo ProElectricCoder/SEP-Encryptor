@@ -12,6 +12,7 @@ const char* strategyId(Strategy s) {
         case Strategy::SepKey:      return "sep_key";
         case Strategy::SepPwd:      return "sep_pwd";
         case Strategy::AesPwd:      return "aes_pwd";
+        case Strategy::Sep2:        return "sep2";
     }
     return "?";
 }
@@ -24,6 +25,7 @@ const char* strategyLabel(Strategy s) {
         case Strategy::SepKey:      return "SEP Only (Key File)";
         case Strategy::SepPwd:      return "SEP Only (Password)";
         case Strategy::AesPwd:      return "AES-256-GCM Only (Password)";
+        case Strategy::Sep2:        return "SEP2 Strong (Password and/or Key File)";
     }
     return "?";
 }
@@ -37,10 +39,11 @@ std::optional<Strategy> strategyFromId(const std::string& idIn, bool hasPassword
     if (id == "sep_key" || id == "sepkey" || id == "sep-key") return Strategy::SepKey;
     if (id == "sep_pwd" || id == "seppwd" || id == "sep-pwd") return Strategy::SepPwd;
     if (id == "aes_pwd" || id == "aespwd" || id == "aes-pwd") return Strategy::AesPwd;
+    if (id == "sep2") return Strategy::Sep2;
     return std::nullopt;
 }
 
-bool strategyNeedsKey(Strategy s) { return s == Strategy::Both || s == Strategy::SepKey; }
+bool strategyNeedsKey(Strategy s) { return s == Strategy::Both || s == Strategy::SepKey || s == Strategy::Sep2; }
 bool strategyNeedsPassword(Strategy s) { return s != Strategy::SepKey; }
 bool strategyNeedsPassword2(Strategy s) { return s == Strategy::BothPwdDiff; }
 bool strategyEmbedsExtension(Strategy s) { return s != Strategy::AesPwd; }
@@ -69,6 +72,11 @@ void validateCredentials(Strategy s, const Credentials& c) {
         case Strategy::BothPwdDiff:
             if (!hasPwd || !hasPwd2) throw SepError("Both passwords required");
             break;
+        case Strategy::Sep2:
+            if (!hasPwd && !hasKey) throw SepError("Password or key file required");
+            if (hasKey && static_cast<int>(c.keyBytes.size()) != REQUIRED_KEY_LENGTH)
+                throw SepError("Invalid key file (must be 1024 bytes)");
+            break;
     }
 }
 
@@ -89,11 +97,26 @@ Bytes encryptWithStrategy(Strategy s, const Bytes& data, const std::string& ext,
             Bytes inner = encryptSEP(data, ext, c.password);
             return encryptAES(inner, c.password2);
         }
+        case Strategy::Sep2: {
+            Sep2Options o;
+            o.suite = c.sep2Suite;
+            return encryptSep2(data, ext, Sep2Credentials{ c.password, c.keyBytes }, o);
+        }
     }
     throw SepError("Unknown strategy");
 }
 
 DecryptResult decryptWithStrategy(Strategy s, const Bytes& data, const Credentials& c) {
+    // SEP2 files are recognised by their magic bytes whatever strategy was selected.
+    if (isSep2(data)) {
+        Sep2Result r = decryptSep2(data, Sep2Credentials{ c.password, c.keyBytes });
+        DecryptResult out;
+        out.data = std::move(r.data);
+        out.ext = std::move(r.ext);
+        out.version = 2;
+        return out;
+    }
+    if (s == Strategy::Sep2) throw SepError("This is not a SEP2 file.");
     validateCredentials(s, c);
     switch (s) {
         case Strategy::SepKey:
@@ -115,6 +138,8 @@ DecryptResult decryptWithStrategy(Strategy s, const Bytes& data, const Credentia
             Bytes inner = decryptAES(data, c.password2);
             return decryptSEP(inner, c.password);
         }
+        case Strategy::Sep2:
+            break; // handled above
     }
     throw SepError("Unknown strategy");
 }

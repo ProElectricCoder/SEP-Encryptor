@@ -76,6 +76,7 @@ static NSColor* C(int r, int g, int b) { return [NSColor colorWithSRGBRed:r / 25
 - (Strategy)strategy {
     NSInteger sel = self.combo.indexOfSelectedItem;
     BOOL diff = self.radioDiff.state == NSControlStateValueOn;
+    if (guiIndexIsSep2((int)sel)) return Strategy::Sep2;
     switch (sel) {
         case 0: return Strategy::Both;
         case 1: return diff ? Strategy::BothPwdDiff : Strategy::BothPwdSame;
@@ -179,7 +180,8 @@ static NSColor* C(int r, int g, int b) { return [NSColor colorWithSRGBRed:r / 25
     Credentials c;
     c.password = STD(self.pwd.stringValue);
     c.password2 = STD(self.pwd2.stringValue);
-    if (strategyNeedsKey(s)) c.keyBytes = *self.key;
+    c.keyBytes = *self.key; // always passed: SEP2 files are detected on decrypt whatever is selected
+    c.sep2Suite = guiSep2SuiteForIndex((int)self.combo.indexOfSelectedItem);
     try { validateCredentials(s, c); } catch (const std::exception& e) { [self setStatus:NS(e.what()) error:YES]; return; }
     std::string out = STD(self.outField.stringValue);
     std::vector<std::string> files = *self.files;
@@ -294,8 +296,9 @@ static NSColor* C(int r, int g, int b) { return [NSColor colorWithSRGBRed:r / 25
     // encryption card
     self.combo = [[NSPopUpButton alloc] init];
     [self.combo addItemsWithTitles:@[ @"Double Layer: SEP + AES (Key + Password)", @"Double Layer: SEP + AES (Password Only)",
-                                       @"SEP Only (Key File)", @"SEP Only (Password)", @"AES-256-GCM Only (Password)" ]];
-    [self.combo selectItemAtIndex:1];
+                                       @"SEP Only (Key File)", @"SEP Only (Password)", @"AES-256-GCM Only (Password)",
+                                       @"SEP2 Strong: ChaCha20-Poly1305", @"SEP2 Strong: HMAC-SHA256 CTR", @"SEP2 Strong: AES-256-GCM" ]];
+    [self.combo selectItemAtIndex:kGuiSep2FirstIndex];
     self.combo.target = self; self.combo.action = @selector(comboChanged:);
     self.radioSame = [NSButton radioButtonWithTitle:@"Same password for both layers" target:self action:@selector(radioPicked:)];
     self.radioDiff = [NSButton radioButtonWithTitle:@"Different password per layer" target:self action:@selector(radioPicked:)];
